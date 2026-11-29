@@ -2018,9 +2018,12 @@ function checkSegment(words, state) {
             if (r) return r;
         }
     }
-    if (cmd === 'getopts' && args[1] !== undefined) {
-        if (removesSettingsEnv(args[1])) return blockSettingsEnvOverwrite(`getopts ${args.join(' ')}`);
-        if (CONFIG_REACH_ENV.test(args[1])) return blockConfigReach(`getopts ${args.join(' ')}`);
+    // bash reads getopts' own options with getopt, so a leading `--` moves
+    // OPTSTRING and NAME one word on (`getopts -- ab PATH`). Every operand is
+    // read as the name, as for read and mapfile.
+    if (cmd === 'getopts' && args.length > 1) {
+        if (args.some(removesSettingsEnv)) return blockSettingsEnvOverwrite(`getopts ${args.join(' ')}`);
+        if (args.some((a) => CONFIG_REACH_ENV.test(a))) return blockConfigReach(`getopts ${args.join(' ')}`);
     }
     if (cmd === 'git') {
         const refusal = checkGit(args, inlineEnv, state.exportedEnv ?? {});
