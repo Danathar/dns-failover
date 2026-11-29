@@ -34,3 +34,142 @@ test('renovate.json requires dashboard approval for workflow-file updates', () =
         'the rule must say why it exists',
     );
 });
+
+const ROUTINE_UPDATE_TYPES = ['minor', 'patch', 'digest', 'pin', 'pinDigest'];
+const LABEL = 'hive-review';
+const rules = config.packageRules ?? [];
+
+function globToRegExp(glob) {
+    const escaped = glob
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*\*/g, '\u0000')
+        .replace(/\*/g, '[^/]*')
+        .replace(/\u0000/g, '.*');
+    return new RegExp(`^${escaped}$`);
+}
+
+// Minimal model of how Renovate applies packageRules: every matching rule is
+// merged in order, and a later rule's `labels` replaces an earlier one's.
+// Only the matchers this repository's rules use are modelled; a rule with an
+// unmodelled matcher fails the test instead of being silently skipped.
+const MODELLED = new Set([
+    'description',
+    'matchUpdateTypes',
+    'matchPackageNames',
+    'matchFileNames',
+    'labels',
+    'automerge',
+    'dependencyDashboardApproval',
+    'minimumReleaseAge',
+]);
+
+function ruleMatches(rule, dep) {
+    for (const key of Object.keys(rule)) {
+        assert.ok(
+            MODELLED.has(key),
+            `renovate-config.test.mjs does not model "${key}"; teach ruleMatches() about it`,
+        );
+    }
+    if (
+        rule.matchUpdateTypes &&
+        !rule.matchUpdateTypes.includes(dep.updateType)
+    ) {
+        return false;
+    }
+    if (
+        rule.matchPackageNames &&
+        !rule.matchPackageNames.some((n) => globToRegExp(n).test(dep.packageName))
+    ) {
+        return false;
+    }
+    if (
+        rule.matchFileNames &&
+        !rule.matchFileNames.some((g) => globToRegExp(g).test(dep.fileName))
+    ) {
+        return false;
+    }
+    return true;
+}
+
+function effectiveLabels(dep) {
+    let labels = [];
+    for (const rule of rules) {
+        if (ruleMatches(rule, dep) && Array.isArray(rule.labels)) {
+            labels = rule.labels;
+        }
+    }
+    return labels;
+}
+
+const labellingIndex = rules.findIndex(
+    (r) => Array.isArray(r.labels) && r.labels.includes(LABEL),
+);
+const automergeOff = rules.filter((r) => r.automerge === false);
+
+test('renovate.json has one rule that labels routine updates hive-review', () => {
+    assert.notEqual(labellingIndex, -1, `a packageRule must add ${LABEL}`);
+    const rule = rules[labellingIndex];
+    assert.deepEqual(rule.labels, [LABEL]);
+    assert.deepEqual(rule.matchUpdateTypes, ROUTINE_UPDATE_TYPES);
+    assert.equal(
+        rules.filter((r) => (r.labels ?? []).includes(LABEL)).length,
+        1,
+    );
+    assert.ok(
+        typeof rule.description === 'string' &&
+            rule.description.includes(LABEL) &&
+            /major/i.test(rule.description),
+        'the rule must say what the label does and why majors do not get it',
+    );
+});
+
+test('a routine update gets the hive-review label', () => {
+    for (const updateType of ROUTINE_UPDATE_TYPES) {
+        assert.deepEqual(
+            effectiveLabels({
+                updateType,
+                packageName: 'example/package',
+                fileName: 'requirements.txt',
+            }),
+            [LABEL],
+            `${updateType} update`,
+        );
+    }
+});
+
+test('a major update ends up without the hive-review label', () => {
+    assert.deepEqual(
+        effectiveLabels({
+            updateType: 'major',
+            packageName: 'example/package',
+            fileName: 'requirements.txt',
+        }),
+        [],
+    );
+});
+
+test('every rule that turns automerge off comes after the labelling rule and clears labels', () => {
+    for (const rule of automergeOff) {
+        assert.ok(
+            rules.indexOf(rule) > labellingIndex,
+            'a rule with automerge false must come after the labelling rule',
+        );
+        assert.deepEqual(
+            rule.labels,
+            [],
+            'a rule with automerge false must set labels to [] so the hive does not merge it',
+        );
+        const packageName = (rule.matchPackageNames ?? ['example/package'])[0];
+        for (const updateType of ROUTINE_UPDATE_TYPES) {
+            assert.deepEqual(
+                effectiveLabels({
+                    updateType,
+                    packageName,
+                    fileName: 'requirements.txt',
+                }),
+                [],
+                `${packageName} ${updateType} update`,
+            );
+        }
+    }
+});

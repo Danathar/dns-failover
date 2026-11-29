@@ -5,6 +5,19 @@
   ],
   "packageRules": [
     {
+      "description": "Routine updates (minor, patch, digest, pin, pinDigest) carry the hive-review label. The label is what lets the hive merge a green Renovate PR it did not open, so routine updates merge as soon as their checks pass instead of waiting for a merge request. Major updates match no labelling rule and get no label, so a person decides on them. Any rule below that turns automerge off for a package must set labels to an empty list: a later rule's labels replace an earlier one's, so that package ends up without the label too.",
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest",
+        "pin",
+        "pinDigest"
+      ],
+      "labels": [
+        "hive-review"
+      ]
+    },
+    {
       "description": "Workflow files are Tier 1 (docs/agent-boundaries.md): the owner approves each update on the Dependency Dashboard before Renovate opens a PR, because the Hive merge lane merges any green PR and does not read Renovate's automerge setting.",
       "matchFileNames": [
         ".github/workflows/**"
