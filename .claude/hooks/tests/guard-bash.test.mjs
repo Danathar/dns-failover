@@ -325,6 +325,9 @@ const allowed = [
     'let i=1; git log -1',
     'getopts ab opt; git log -1',
     'getopts ab',
+    'getopts -- ab opt; git log -1',
+    '(( x = 16#ff )); git status',
+    "(( n = 1 << 2 )) # it's\ngit status",
     // quoted text, a comment, a quoted heredoc body and an unquoted body without `$` are data
     "echo '$(( PATH = 1 ))'; git log -1",
     'echo "(( PATH = 1 ))"; git log -1',
@@ -477,6 +480,9 @@ const blocked = [
     ['if let PATH=1; then git log -1; fi', '`let PATH=1`'],
     ['getopts ab PATH; git log -1', '`getopts ab PATH` changes where'],
     ['getopts ab GIT_CONFIG_COUNT; git log -p', '`getopts ab GIT_CONFIG_COUNT` overwrites'],
+    // a leading -- ends getopts' own options, so the name is one word later
+    ['getopts -- ab PATH; git log -1', '`getopts -- ab PATH` changes where'],
+    ['getopts -- ab GIT_CONFIG_COUNT; git log -p', '`getopts -- ab GIT_CONFIG_COUNT` overwrites'],
     ['(( PATH = 1 )); git log -1', 'which program runs as git (PATH)'],
     ['(( HOME = 1 )); git diff HEAD~1 HEAD', 'changes where git reads its global config'],
     ['(( GIT_CONFIG_COUNT = 0 )); git log -p', 'overwrites the GIT_CONFIG_* settings env'],
@@ -835,6 +841,10 @@ const blocked = [
     ['echo "$(echo a # it\'s\n)"\ngit push --force origin main', 'force push'],
     // a `<<` no line ends may be a shift, so the lines after it are commands
     ['(( n = 1 << 2 ))\ngit push --force origin main', 'force push'],
+    // inside (( )) a # is no comment and << no here-document, so the commands after them run
+    ['((#)); git push --force origin main', 'force push'],
+    ["(( y = 1 <<E ))\necho 'x\nE\n' ; git push --force origin main", 'force push'],
+    ["(( y = 1 <<E ))\necho 'x\nE\n' ; echo $(git push --force origin main)", 'force push'],
 ];
 
 // ---------------------------------------------------------------------------
