@@ -6,7 +6,9 @@ name: Agent audit trail
 # Agent PRs here are opened by the Hive GitHub App (`app/danathar-atomic-hive`)
 # and end with a signature line `-- hive: agent=<name> ...` (`— hive:`, with an
 # em dash, before 2026-11-18; both count). For each one the
-# script checks: a linked issue (GitHub's resolved closingIssuesReferences, not body text), the signature line,
+# script checks: a linked issue (GitHub's resolved closingIssuesReferences, not body text; for a PR the Hive App
+# opened, a body line outside code fences also passes: `Refs #N`, `Refs Danathar/<repo>#N`, or one that starts with
+# `No issue` and gives a reason after a colon, a dash or the word `because`), the signature line,
 # a merger that is a human or the Hive App itself (the hive-serialized lane, reported separately; any other bot or an unknown merger is a violation), and base `main` of
 # Danathar/dns-failover. The result goes to the run summary.
 #

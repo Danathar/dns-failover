@@ -417,6 +417,46 @@ test('a Hive App PR with a No issue: reason line passes', () => {
     assert.deepEqual(auditPr(noClosing('No issue:')), ['linked-issue']);
 });
 
+test('a Hive App PR passes with a No issue line that gives a reason in its own words', () => {
+    for (const line of [
+        'No issue: typo in a comment',
+        'No issue was filed here: the class is already tracked, and this syncs it.',
+        'No issue was filed for this gap because the fix is one line',
+        'no ISSUE filed BECAUSE it is a typo',
+        'No issue:typo',
+        'No issue - typo',
+        'No issue -- typo',
+        'No issue was filed \u2014 typo',
+        'No issue\u2014typo',
+    ]) {
+        const p = noClosing(`Summary.\n\n${line}`);
+        assert.deepEqual(auditPr(p), [], line);
+        assert.equal(linkNote(p), 'no issue stated', line);
+    }
+});
+
+test('a No issue line without a reason, fenced or partway through a line is still flagged', () => {
+    for (const body of [
+        'No issue',
+        'No issue.',
+        'No issue was filed here',
+        'No issue was filed here:',
+        'No issue because',
+        'No issue --',
+        'No issue was filed for this follow-up.',
+        'No issue-tracker entry',
+        'No issues: tiny',
+        'There is no issue with this.',
+        'There is no issue with this: it works',
+        'So: No issue was filed because it is tiny',
+        '```\nNo issue was filed here: example\n```',
+        '~~~\nNo issue was filed because of an example\n~~~',
+        'No issue was filed here\nbecause the reason is on another line',
+    ]) {
+        assert.deepEqual(auditPr(noClosing(body)), ['linked-issue'], body);
+    }
+});
+
 test('a closing reference still passes and shows plain ok, even beside a Refs line', () => {
     const p = pr({ body: `Refs #9\n${SIG}` });
     assert.deepEqual(auditPr(p), []);
@@ -451,7 +491,13 @@ test('a non-Hive agent PR with only a Refs or No issue line is still flagged', (
         { login: 'Danathar', is_bot: false },
         { login: 'app/dependabot', is_bot: true },
     ]) {
-        for (const body of ['Refs #142', 'Refs Danathar/aib#7', 'No issue: tiny']) {
+        for (const body of [
+            'Refs #142',
+            'Refs Danathar/aib#7',
+            'No issue: tiny',
+            'No issue was filed here: tiny',
+            'No issue was filed for this gap because it is tiny',
+        ]) {
             const p = noClosing(body, { author });
             assert.deepEqual(auditPr(p), ['linked-issue'], `${author.login} ${body}`);
             assert.equal(linkNote(p), null);

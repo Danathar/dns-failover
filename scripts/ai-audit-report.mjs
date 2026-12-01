@@ -20,9 +20,11 @@
  *   linked-issue   GitHub's resolved closingIssuesReferences name an issue of
  *                  Danathar/dns-failover (a missing field counts as no link).
  *                  For a PR authored by the Hive App only, a body line (outside
- *                  code fences) `Refs #N`, `Refs Danathar/<repo>#N` or
- *                  `No issue: <reason>` also passes, and the Result column
- *                  says which, e.g. "ok (refs #142)" or "ok (no issue stated)".
+ *                  code fences) `Refs #N`, `Refs Danathar/<repo>#N`, or one
+ *                  that starts with `No issue` and gives a reason after a
+ *                  colon, a dash or the word `because`, also passes, and the
+ *                  Result column says which, e.g. "ok (refs #142)" or
+ *                  "ok (no issue stated)".
  *                  Other agent PRs still need the closing reference.
  *   signature      body has a `-- hive: agent=...` (or older `— hive:`) line
  *   human-merge    merged by a human account or by the Hive App itself. This
@@ -133,12 +135,17 @@ export function hasLinkedIssue(pr) {
 }
 
 const REFS_LINE = /^Refs\s+((?:Danathar\/[A-Za-z0-9._-]+)?#\d+)(?![\w-])/i;
-const NO_ISSUE_LINE = /^No issue:\s*\S/i;
+// `No issue`, then somewhere on the same line a colon, an em dash, a spaced
+// `-` or `--`, or `because`, with a reason after it. A hyphen inside a word
+// ("follow-up") is not a dash.
+const NO_ISSUE_LINE = /^No issue\b.*?(?:(?::|\u2014|\s--?(?=\s))\s*\S|\bbecause\b\s*\S)/i;
 
 /**
  * Why a Hive-App-authored PR without a closing reference still counts as
  * linked: its body has a `Refs #N` or `Refs Danathar/<repo>#N` line (returns
- * `refs #N`), or a `No issue: <reason>` line (returns `no issue stated`).
+ * `refs #N`), or a `No issue ...` line that gives a reason, such as
+ * `No issue: <reason>` or `No issue was filed here because <reason>` (returns
+ * `no issue stated`).
  * The line must start the line, outside code fences; prose that merely
  * mentions "Refs #3" does not count. Other authors never get this: they need
  * a resolved closing reference. Returns null when there is no such line.
