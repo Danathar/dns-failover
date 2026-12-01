@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '81f04d008e906570bbbadcf998270e87a50663987a77c6dce1397f5055892e55';
+const CORPUS_SHA256 = '428afae57511688ac6bc1b17fab9947fcf5f5e2c48261bf1556bfb00cd712782';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
@@ -73,6 +73,13 @@ const KNOWN_GAPS = new Set([
     'wrapper-unshare-w',
     'wrapper-env-c-shell',
     'wrapper-find-execdir',
+    // Each hands `git diff -- x .env` to a shell or eval after a cd or pushd
+    // that leaves the checkout, the same reach as the directory-change rows
+    // above: the name after `--` is read, the command is allowed.
+    'dir-change-cd-shell',
+    'dir-change-pushd-shell',
+    'dir-change-cd-eval',
+    'dir-change-cd-eval-string',
     // The command substitution in the here-document body is read and checked;
     // what it runs is the plain two-operand `git diff /dev/null .env`, which is
     // plain-file-two-operands above.
