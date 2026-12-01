@@ -1406,6 +1406,13 @@ test('pytest is refused when the payload says the shell is outside the project',
     assert.equal(run('python3 -m pytest', 'Bash', { cwd: join(PROJECT, 'tests') }).status, 0);
 });
 
+test('git diff paths are read from the folder the payload says the shell is in', () => {
+    assert.equal(run('git diff -- a b', 'Bash', { cwd: '/etc' }).status, 2);
+    assert.equal(run(`git diff -- ${PROJECT}/README.md`, 'Bash', { cwd: '/etc' }).status, 0);
+    assert.equal(run(`git -C ${PROJECT} diff -- README.md`, 'Bash', { cwd: '/etc' }).status, 0);
+    assert.equal(run('git diff -- ../README.md', 'Bash', { cwd: join(PROJECT, 'tests') }).status, 0);
+});
+
 test('every refusal carries the repository guidance', () => {
     const r = run('python3 monitor.py --dry-run');
     assert.equal(r.status, 2);
@@ -1707,14 +1714,96 @@ const wrapperBlocked = [
     ["cat <<-$'\\'' ; git push --force origin main", 'where bash ends it'],
 ];
 
-for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed]) {
+// `git diff` diffs two files that are not both in the index as plain files.
+// The first table is the file it names, the second the way it leaves the
+// checkout, with names that are not secret so only the folder refuses.
+const SECRET = 'a file that can hold secrets';
+const OUTSIDE = 'a path outside the checkout';
+const diffBlocked = [
+    ...[
+        '.env', './.env', 'sub/.env', '.env.local', '.env.example', '.ENV', '.netrc', 'server.pem', 'tls/server.key',
+        'id_rsa', 'id_dsa', 'id_ecdsa', 'id_ed25519', '.env/', "'.env*'", "'.env.*'", "'*.pem'", 'HEAD:.env',
+        "':(top).env'", "':(top)sub/.env'", ':/.env', "'{y,.env}'", 'x{y,}.pem', '{README.md,.env}',
+    ].map((name) => [`git diff -- README.md ${name}`, SECRET]),
+    ['git diff .env README.md', SECRET],
+    ['git diff -S x -- .env', SECRET],
+    ['git diff -S -- README.md .env', SECRET],
+    ...[
+        '/dev/null', '/etc/hosts', '~/notes', '~root/notes', '../sibling/file', 'tests/../../file', '..',
+        '{README.md,/etc/hosts}',
+    ].map((path) => [`git diff -- README.md ${path}`, OUTSIDE]),
+    ['git diff /etc/hosts README.md', OUTSIDE],
+    [`git diff -- x{${'{a,b}'.repeat(12)}`, 'more brace forms'],
+    ...[
+        'cd /etc && git diff -- a b',
+        'cd /etc; git diff a b',
+        '(cd /etc && git diff -- a b)',
+        'pushd /etc && git diff -- a b',
+        'popd; git diff -- a b',
+        'cd && git diff -- a b',
+        'cd .. && git diff -- a b',
+        'cd "$d" && git diff -- a b',
+        'if cd /etc; then git diff -- a b; fi',
+        'for d in /etc; do cd "$d"; git diff -- a b; done',
+        '! cd /etc || git diff -- a b',
+        'env -C /etc git diff -- a b',
+        'env --chdir=/etc git diff -- a b',
+        'git -C /etc diff -- a b',
+        'git -C /etc diff a b',
+        'git -C .. diff -- a',
+        'git -C tests -C ../.. diff -- a',
+        'git -C "$d" diff -- a',
+        'cd /etc && git -C sub diff -- a',
+        "cd /etc && sh -c 'git diff -- a b'",
+        "pushd /etc; bash -c 'git diff -- a b'",
+        'cd /etc && eval git diff -- a b',
+        "cd /etc && eval 'git diff -- a b'",
+        "eval 'cd /etc'; git diff -- a b",
+        "env -C /etc sh -c 'git diff -- a b'",
+        "env -C /etc -S 'git diff -- a b'",
+        'env -C /etc -S git diff -- a b',
+        "env -C /etc -S '-u FOO git diff -- a b'",
+        'env -C /etc setarch x86_64 git diff -- a b',
+        'unshare -w /etc git diff -- a b',
+        'find /etc -maxdepth 0 -execdir git diff -- a b \;',
+        'cd /etc && echo "$(git diff -- a b)"',
+        'cd /etc; x=`git diff a b`',
+        'cd /etc && git diff -- :!.env',
+        'cd /etc && git diff x{1,2}',
+        // over-refused: a line that leaves the project re-reads its substitutions from outside
+        'x=$(git diff -- README.md); cd /etc',
+    ].map((command) => [command, OUTSIDE]),
+];
+
+const diffAllowed = [
+    'git diff -- README.md docs/quality.md',
+    'git diff HEAD~1..HEAD -- README.md',
+    'git diff main...HEAD',
+    'git diff HEAD:README.md origin/main:README.md',
+    'git diff -- environment.md key.md id_rsa.pub .envrc',
+    "git diff -- . ':!.env' ':^*.pem' ':(exclude).env' ':(top,exclude)id_rsa'",
+    'git diff -S /etc/hosts -- README.md',
+    'git diff -G .env -- README.md',
+    'git diff -I ../x -- README.md',
+    'git diff --ignore-matching-lines .env -- README.md',
+    'cd tests && git diff -- a b',
+    'cd tests && git diff -- ../README.md',
+    'git -C tests diff -- ../README.md',
+    'cd /etc && git -C "" log -1',
+    'cd /etc && git diff --stat HEAD',
+    'cd /etc && git diff HEAD@{1}',
+    'git -C ../wt diff --stat',
+    'env -C /etc -S "git log -1"',
+];
+
+for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed]) {
     test(`allows: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 0, `expected allow, got ${r.status}: ${r.stderr}`);
     });
 }
 
-for (const [command, fragment] of [...blocked, ...hostBlocked, ...wrapperBlocked]) {
+for (const [command, fragment] of [...blocked, ...hostBlocked, ...wrapperBlocked, ...diffBlocked]) {
     test(`blocks: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 2, `expected block, got ${r.status}`);

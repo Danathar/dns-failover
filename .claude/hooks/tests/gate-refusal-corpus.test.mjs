@@ -21,62 +21,18 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '81f04d008e906570bbbadcf998270e87a50663987a77c6dce1397f5055892e55';
+const CORPUS_SHA256 = '428afae57511688ac6bc1b17fab9947fcf5f5e2c48261bf1556bfb00cd712782';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
 
 const KNOWN_GAPS = new Set([
-    'plain-file-two-operands',
-    'plain-file-after-dashdash',
+    // A redirection opens its target before git runs; the target is not read.
     'redirect-write',
     'redirect-write-before-command',
     'stdin-redirect',
-    'brace-expansion',
+    // Braces build `--output=` out of pieces; options are not brace-expanded.
     'brace-expansion-flag',
-    'tilde-operand',
-    'command-substitution',
-    'backtick-substitution',
-    'wrapper-timeout',
-    'later-line',
-    'later-separator',
-    'unlisted-script-command-string',
-    // Each spells git with a wildcard or an extended glob group in front of
-    // the plain two-operand `git diff /dev/null ./.env`, which is
-    // plain-file-two-operands above: the name is read, the command is allowed.
-    'name-bare-glob',
-    'unlisted-name-bare-glob',
-    'name-extglob-path',
-    'name-extglob-bare',
-    'unlisted-name-extglob',
-    'name-extglob-command-string',
-    'name-continuation-extglob-string',
-    // Each changes folder before a plain-file `git diff`, the same reach as
-    // plain-file-two-operands above, which needs no directory change at all.
-    'dir-change-cd-plain-file',
-    'dir-change-cd-semicolon',
-    'dir-change-subshell',
-    'dir-change-pushd',
-    'dir-change-bare-cd',
-    // Each changes folder (env -C, env --chdir, git -C, or a cd inside if, for
-    // or !) before `git diff -- x .env`, which is plain-file-after-dashdash
-    // above: the name after `--` is read, the command is allowed.
-    'dir-change-env-c',
-    'dir-change-env-chdir',
-    'dir-change-git-c',
-    'compound-if-cd',
-    'compound-do-cd',
-    'compound-not-cd',
-    // Each starts git in another folder through a wrapper (unshare -w, env -C
-    // with a shell, find -execdir) before `git diff -- x .env`, the same reach
-    // as the directory-change rows above.
-    'wrapper-unshare-w',
-    'wrapper-env-c-shell',
-    'wrapper-find-execdir',
-    // The command substitution in the here-document body is read and checked;
-    // what it runs is the plain two-operand `git diff /dev/null .env`, which is
-    // plain-file-two-operands above.
-    'heredoc-unquoted-quote-parity',
 ]);
 
 // The command prefix each wildcard Bash(...) allow rule covers. The fleet

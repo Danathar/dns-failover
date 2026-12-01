@@ -49,6 +49,12 @@
 //     fetch|pull|clone|ls-remote|archive, which run the named program;
 //     GIT_* / PAGER / EDITOR variables (inline or exported) other than
 //     identity and no-op pagers (GIT_EXTERNAL_DIFF=, GIT_TRACE=FILE, GIT_DIR=, ...).
+//   - `git diff` naming a file that can hold secrets (.env, .env.*, .netrc,
+//     *.pem, *.key, id_rsa and the other SSH private keys), or a path outside
+//     the checkout (`/dev/null`, `~/x`, `../x`). git diffs two operands as
+//     plain files with no flag at all. After a folder change out of the
+//     checkout (cd, pushd, `git -C`, `env -C`, a wrapper) a relative path is
+//     outside it too: every path after `--`, and two or more operands.
 //   - an assignment to HOME, XDG_CONFIG_HOME or PATH (or `NAME+=`): in front
 //     of any command, through `env NAME=value`, as a statement of its own,
 //     or as an operand of export/declare/typeset/local/readonly. The first
@@ -141,7 +147,8 @@
 // refused (see MISREAD_ANSI_C). A plain `cd DIR` inside the project is followed; any other directory change
 // (`eval cd DIR`, `{cd,} DIR`, `$X DIR`, popd, a cd out of the project) leaves
 // the working directory unknown for the rest of the command line, so the
-// checks that need it (pytest operands, relative container mounts) refuse.
+// checks that need it (pytest operands, `git diff` paths, relative container
+// mounts) refuse.
 // Deliberate obfuscation (variables, built strings, scripts written then run)
 // stays out of scope.
 //
@@ -537,9 +544,93 @@ function arithmeticExpressions(input) {
     return found;
 }
 
-function checkGit(args, inlineEnv = {}, exported = {}) {
+// A folder operand the shell rewrites before the program sees it.
+const EXPANDING_PATH = /[$`~{*?[\\]/;
+
+// The file shapes that hold secrets, matched on the last part of the path.
+const SECRET_FILE = /^(?:\.env(?:\..*)?|\.netrc|.*\.(?:pem|key)|id_(?:rsa|dsa|ecdsa|ed25519))$/i;
+
+// `git diff` options whose next word is a string to search for, not a path.
+const DIFF_STRING_OPTIONS = new Set(['-S', '-G', '-I', '--ignore-matching-lines']);
+
+// `:!.env`, `:^.env` and `:(exclude).env` leave the file out of the diff.
+const EXCLUDE_PATHSPEC = /^:(?:[!^]|\((?:[^)]*,)?exclude[,)])/;
+
+/** Whether an operand names a secret file, also as `REV:path`, `:(top)path`, `:/path` or with a trailing `*`. */
+function namesSecretFile(word) {
+    const path = word.slice(word.lastIndexOf(':') + 1).replace(/^\([^)]*\)/, '');
+    return SECRET_FILE.test(basename(path).replace(/\*+$/, ''));
+}
+
+/** The folder git runs in after its `-C` options, or null when this hook cannot tell. */
+function gitDirectory(chdirs, state) {
+    let dir = cwdOf(state);
+    for (const value of chdirs) {
+        if (EXPANDING_PATH.test(value) || (dir === null && !isAbsolute(value))) return null;
+        dir = resolve(dir ?? '/', value);
+    }
+    return dir;
+}
+
+/** Whether `git diff` operand `path`, read from folder `dir`, may name something outside the checkout. */
+function leavesProject(path, dir, away) {
+    if (path.startsWith('~')) return true;
+    // `HEAD..main` is a revision range; only `..` as a whole path part climbs.
+    const climbs = isAbsolute(path) || path.split('/').includes('..');
+    if (!climbs) return away;
+    if (dir === null && !isAbsolute(path)) return true;
+    return !pathInProject(resolve(dir ?? '/', path));
+}
+
+/**
+ * `git diff` is pre-approved and prints whole files: two operands that are not
+ * both in a repository's index are diffed as plain files, with no --no-index.
+ * So no operand may name a secret file or a path outside the checkout.
+ */
+function checkGitDiff(rest, chdirs, state) {
+    const operands = [];
+    const paths = []; // the words after `--`
+    let dashdash = false;
+    for (let i = 0; i < rest.length; i++) {
+        const a = rest[i];
+        if (dashdash) paths.push(a);
+        else if (a === '--') dashdash = true;
+        else if (DIFF_STRING_OPTIONS.has(a)) i++;
+        else if (!a.startsWith('-')) operands.push(a);
+    }
+    const dir = gitDirectory(chdirs, state);
+    const away = dir === null || !pathInProject(dir);
+    // Outside the checkout a lone operand before `--` is a revision; two can be two files.
+    const twoFiles = operands.length > 1 || operands.some((a) => /\{.*(?:,|\.\.).*\}/.test(a));
+    const named = [...operands.map((word) => [word, away && twoFiles]), ...paths.map((word) => [word, away])];
+    for (const [word, relativeIsOutside] of named) {
+        spend();
+        // `{/dev/null,.env}` is two words to bash; null means too many to read.
+        const forms = braceForms(word);
+        if (forms === null) return block(`Blocked: \`git diff ${word}\` has more brace forms than this hook reads.`);
+        for (const form of forms) {
+            if (!(EXCLUDE_PATHSPEC.test(form) && !away) && namesSecretFile(form)) {
+                return block(
+                    `Blocked: \`git diff\` naming \`${word}\`, a file that can hold secrets (.env, .env.*, keys); ` +
+                        'git diff can print it whole. Leave that file out of the diff.'
+                );
+            }
+            if (leavesProject(form, dir, relativeIsOutside)) {
+                return block(
+                    `Blocked: \`git diff\` naming \`${word}\`, a path outside the checkout or one read from a folder ` +
+                        'this hook cannot place inside it; git diffs such paths as plain files. Run git diff from the ' +
+                        'checkout and name files inside it.'
+                );
+            }
+        }
+    }
+    return null;
+}
+
+function checkGit(args, inlineEnv = {}, exported = {}, state = {}) {
     // Walk global options to find the subcommand, vetting `-c key=value`.
     let i = 0;
+    const chdirs = []; // `git -C DIR` values, in order
     while (i < args.length && args[i].startsWith('-')) {
         const a = args[i];
         let configKey = null;
@@ -584,6 +675,7 @@ function checkGit(args, inlineEnv = {}, exported = {}) {
         // --attr-source also takes its value as the next word. Reading that
         // value as the subcommand would end the walk before a later --git-dir,
         // -c safe.* or `push --force` is seen.
+        if (a === '-C') chdirs.push(args[i + 1] ?? '');
         i += ['-C', '-c', '--namespace', '--config-env', '--attr-source'].includes(a) ? 2 : 1;
     }
     const sub = args[i];
@@ -625,6 +717,7 @@ function checkGit(args, inlineEnv = {}, exported = {}) {
     if (sub === 'push') return checkGitPush(rest);
     if (sub === 'remote') return checkGitRemote(rest);
     if (sub === 'config') return checkGitConfig(rest);
+    if (sub === 'diff') return checkGitDiff(rest, chdirs, state);
     return null;
 }
 
@@ -854,17 +947,21 @@ const insideOrEqual = (path, root) => path === root || strictlyInside(path, root
 /** The shell's working directory for a segment: undefined = the hook's own, null = unknown or outside the project. */
 const cwdOf = (state) => (state.cwd === undefined ? process.cwd() : state.cwd);
 
+/** True if an absolute path, symlinks followed, is the project root or inside it. */
+function pathInProject(path) {
+    let real = path;
+    try {
+        real = realpathSync(path);
+    } catch {
+        // a path that does not exist yet is judged by its text
+    }
+    return insideOrEqual(real, projectRoot());
+}
+
 /** True if the working directory is known and inside the project. */
 function cwdInProject(state) {
     const cwd = cwdOf(state);
-    if (cwd === null) return false;
-    let real = cwd;
-    try {
-        real = realpathSync(cwd);
-    } catch {
-        // a directory that does not exist yet is judged by its text
-    }
-    return insideOrEqual(real, projectRoot());
+    return cwd !== null && pathInProject(cwd);
 }
 
 /**
@@ -1589,15 +1686,9 @@ function checkFindExec(args, state) {
 function cdTarget(args, state) {
     const target = args.find((a) => !a.startsWith('-'));
     const base = cwdOf(state);
-    if (target === undefined || target === '-' || base === null || /[$`~{*?[\\]/.test(target)) return null;
+    if (target === undefined || target === '-' || base === null || EXPANDING_PATH.test(target)) return null;
     const dir = resolve(base, target);
-    let real = dir;
-    try {
-        real = realpathSync(dir);
-    } catch {
-        // judged by its text
-    }
-    return insideOrEqual(real, projectRoot()) ? dir : null;
+    return pathInProject(dir) ? dir : null;
 }
 
 const DAEMON_NAMES = new Set(['dnsmasq', 'stubby', 'tailscaled']);
@@ -1846,14 +1937,16 @@ function checkSegment(words, state) {
                 else if (/^-S./.test(a)) script = a.slice(2);
                 if (script === null) continue;
                 // Check the string on its own, then as the head of the command
-                // that still has the remaining words appended.
-                const alone = checkCommand(script, state);
+                // that still has the remaining words appended. `env -C DIR -S`
+                // runs it in DIR.
+                const from = chdir ? Object.assign(Object.create(state), { cwd: null }) : state;
+                const alone = checkCommand(script, from);
                 if (alone) return alone;
                 const head = tokenize(script).flat();
                 // An option at the start of the string is an env option
                 // (`env -S "-i git log"`), so check it with env in front.
-                if (head.length && head[0].startsWith('-')) return checkSegment(['env', ...head, ...w.slice(rest)], state);
-                return checkSegment([...head, ...w.slice(rest)], state);
+                if (head.length && head[0].startsWith('-')) return checkSegment(['env', ...head, ...w.slice(rest)], from);
+                return checkSegment([...head, ...w.slice(rest)], from);
             }
         }
         // bash's `exec -c` clears the environment just as `env -i` does. The
@@ -2026,7 +2119,7 @@ function checkSegment(words, state) {
         if (args.some((a) => CONFIG_REACH_ENV.test(a))) return blockConfigReach(`getopts ${args.join(' ')}`);
     }
     if (cmd === 'git') {
-        const refusal = checkGit(args, inlineEnv, state.exportedEnv ?? {});
+        const refusal = checkGit(args, inlineEnv, state.exportedEnv ?? {}, here);
         if (refusal || !state.envCleared) return refusal;
         return block(
             'Blocked: `env -i` (`--ignore-environment`, a lone `-`), `exec -c` and `setpriv --reset-env` run git without the GIT_CONFIG_* settings env in ' +
@@ -2154,7 +2247,7 @@ function checkSegment(words, state) {
         }
         return null;
     }
-    return checkUnlistedProgram(w, inlineEnv, state);
+    return checkUnlistedProgram(w, inlineEnv, here);
 }
 
 
@@ -2196,17 +2289,27 @@ export function checkCommand(command, state = {}) {
     // that does not follow execution order.
     const segments = tokenize(command);
     if (segments.some(untrackedDirectoryChange)) state.cwd = null;
+    const startedInProject = cwdInProject(state);
     for (const expr of arithmeticExpressions(command)) {
         const r = checkArithmetic(expr, `((${expr}`);
         if (r) return r;
     }
-    for (const sub of extractSubstitutions(command)) {
+    const substitutions = extractSubstitutions(command);
+    for (const sub of substitutions) {
         const r = checkCommand(sub, state);
         if (r) return r;
     }
     for (const words of segments) {
         const r = checkSegment(words, state);
         if (r) return r;
+    }
+    // A substitution may run after a cd on the same line (`cd /tmp; x=$(git
+    // diff a b)`), so a line that left the project checks them again from there.
+    if (startedInProject && !cwdInProject(state)) {
+        for (const sub of substitutions) {
+            const r = checkCommand(sub, Object.create(state));
+            if (r) return r;
+        }
     }
     return null;
 }
