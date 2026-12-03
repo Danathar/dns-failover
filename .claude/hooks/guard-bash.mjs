@@ -106,6 +106,10 @@
 //     expanding paths ($, `, ~, .., globs) never qualify.
 //   - sudo / doas / pkexec / run0 / su / runuser in any position of a wrapper
 //     chain, including behind systemd-run, flatpak-spawn and `find -exec`.
+//   - any command this hook checks (git, python, pytest, node, a shell, ...)
+//     behind systemd-run, whatever its arguments: the service it starts runs
+//     in the home folder or a folder its options pick, without the settings
+//     env (#216).
 //   - systemctl subcommands that change state (start, stop, restart, reload,
 //     enable, disable, mask, kill, daemon-reload, edit, link, ...) unless the
 //     call is plainly `--user` and names none of dnsmasq, stubby or this
@@ -2220,7 +2224,30 @@ function checkSegment(words, state) {
             if (r) return r;
         }
         const target = args.find(isProtected);
-        return target === undefined ? null : blockProtected(`\`${cmd} ${target}\``);
+        if (target !== undefined) return blockProtected(`\`${cmd} ${target}\``);
+        // systemd-run hands its command to a service manager: a user service
+        // starts in the home folder (or wherever --working-directory=DIR,
+        // -p WorkingDirectory=DIR says) with a clean environment, so the
+        // GIT_CONFIG_* settings env does not reach git and --setenv=HOME=DIR
+        // plants a HOME no assignment check reads. Its options are not
+        // modelled, so a command this hook checks is refused behind it
+        // whatever its arguments (`systemd-run --user -P git diff -- .bashrc
+        // .ssh/id_ed25519` prints the key).
+        if (cmd === 'systemd-run') {
+            const built = (a) => {
+                const { braces, names } = builtNames(a);
+                return braces || names.length > 0;
+            };
+            const hidden = args.find((a) => isInteresting(a) || built(a));
+            if (hidden !== undefined) {
+                return block(
+                    `Blocked: \`systemd-run ... ${hidden}\`; systemd-run starts its command as a service, in the home ` +
+                        'folder or a folder its options pick, without the GIT_CONFIG_* settings env in ' +
+                        '.claude/settings.json, so no check here can place what it reads. Run the command directly.'
+                );
+            }
+        }
+        return null;
     }
     if (CONTAINER_ENTER.has(cmd)) return checkContainerEnter(cmd, args, state);
     if (CONTAINER_ENGINES.has(cmd)) {

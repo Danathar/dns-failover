@@ -1413,6 +1413,39 @@ test('git diff paths are read from the folder the payload says the shell is in',
     assert.equal(run('git diff -- ../README.md', 'Bash', { cwd: join(PROJECT, 'tests') }).status, 0);
 });
 
+test('git diff from a session directory outside the project is refused (#216)', () => {
+    // The Bash tool keeps a cd from an earlier call; outside any repository
+    // git falls back to --no-index and prints both files.
+    for (const command of ['git diff -- notes.txt .env', 'git diff -- notes.txt README.md', 'git diff notes.txt README.md']) {
+        const r = run(command, 'Bash', { cwd: WORK2 });
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    }
+    assert.equal(run('git diff -- README.md', 'Bash', { cwd: PROJECT }).status, 0);
+});
+
+test('a command this hook checks is refused behind systemd-run, whatever its arguments (#216)', () => {
+    for (const command of [
+        'systemd-run --user -P git diff -- .bashrc .ssh/id_ed25519',
+        'systemd-run --user -P --working-directory=/tmp git diff -- x .env',
+        'systemd-run --user -P -p WorkingDirectory=/tmp git diff -- x .env',
+        'systemd-run --user -P --setenv=HOME=/tmp git diff',
+        'systemd-run --user -P -d git log -1',
+        'systemd-run --user -P /usr/bin/git status',
+        "systemd-run --user -P sh -c 'git log -1'",
+        // names the shell builds into a checked one
+        'systemd-run --user -P g?t log -1',
+        'systemd-run --user -P {git,} log -1',
+        'nice /usr/bin/systemd-run --user -P git log -1',
+        'setarch x86_64 systemd-run --user -P git log -1',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, /systemd-run/, command);
+    }
+    // A command this hook does not check still runs behind it.
+    assert.equal(run('systemd-run --user -P ls').status, 0);
+});
+
 test('every refusal carries the repository guidance', () => {
     const r = run('python3 monitor.py --dry-run');
     assert.equal(r.status, 2);

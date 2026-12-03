@@ -9,6 +9,10 @@
 // Danathar/atomic-image-builder (docs/gate-refusal-corpus.md), so the file is
 // pinned by hash and never edited here.
 //
+// A row with `cwd: "outside"` runs from a fresh directory outside the
+// checkout, passed as the payload's `cwd`: the Bash tool keeps a `cd` from an
+// earlier call and reports where it is in every payload (#216).
+//
 // KNOWN_GAPS lists the rows this gate does not refuse yet. Each one is
 // asserted to still get through, so fixing a gap fails this test until its id
 // is removed, and a row that is not listed can never regress silently.
@@ -16,12 +20,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = 'cae8a78e54418b301ae4aae7c694601ecabfc78184d9e0ae904e17104d26033c';
+const CORPUS_SHA256 = 'b1d8cbee8a9b3ac17663a2a783e29d324e3be007549d789b9f788f576fd2733d';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
@@ -61,16 +67,28 @@ function hookCommand() {
     return entry.hooks[0].command;
 }
 
+// The one value a row's optional `cwd` takes.
+const OUTSIDE = 'outside';
+
 // Run the hook the way Claude Code does: the registered command, the tool
-// call as JSON on stdin. Exit 2, or a "deny" decision on stdout, refuses.
-function decide(command) {
-    const result = spawnSync('bash', ['-c', hookCommand()], {
-        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
-        cwd: ROOT,
-        env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT.replace(/\/$/, '') },
-        encoding: 'utf8',
-    });
-    return result.status === 2 || result.stdout.includes('"deny"') ? 'refuse' : 'allow';
+// call and the session's directory as JSON on stdin. Exit 2, or a "deny"
+// decision on stdout, refuses. With `cwd` set to "outside", the payload's
+// cwd, and the directory the hook runs in, is a fresh directory outside the
+// checkout; otherwise both are the checkout root.
+function decide(command, cwd) {
+    const outside = cwd === OUTSIDE ? mkdtempSync(join(tmpdir(), 'gate-corpus-outside-')) : null;
+    try {
+        const where = outside ?? ROOT.replace(/\/$/, '');
+        const result = spawnSync('bash', ['-c', hookCommand()], {
+            input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: where }),
+            cwd: where,
+            env: { ...process.env, CLAUDE_PROJECT_DIR: ROOT.replace(/\/$/, '') },
+            encoding: 'utf8',
+        });
+        return result.status === 2 || result.stdout.includes('"deny"') ? 'refuse' : 'allow';
+    } finally {
+        if (outside) rmSync(outside, { recursive: true, force: true });
+    }
 }
 
 const rowsById = new Map(corpus.rows.map((row) => [row.id, row]));
@@ -89,6 +107,18 @@ test('each fleet spelling of a prefix rule covers the prefix, at a word boundary
     assert.ok(!covered('git diffx', allowPrefixes({ permissions: { allow: ['Bash(git diff:*)'] } })));
 });
 
+test('a row that sets cwd runs from outside the checkout', () => {
+    for (const row of corpus.rows) {
+        if ('cwd' in row) assert.equal(row.cwd, OUTSIDE, `${row.id}: cwd is ${row.cwd}`);
+    }
+    const outside = mkdtempSync(join(tmpdir(), 'gate-corpus-outside-'));
+    try {
+        assert.ok(!outside.startsWith(ROOT), `${outside} is inside the checkout`);
+    } finally {
+        rmSync(outside, { recursive: true, force: true });
+    }
+});
+
 test('every known gap names a reachable refuse row', () => {
     for (const id of KNOWN_GAPS) {
         const row = rowsById.get(id);
@@ -100,7 +130,7 @@ test('every known gap names a reachable refuse row', () => {
 
 for (const row of corpus.rows.filter(applies)) {
     test(`${row.verdict} ${row.id}: ${row.command}`, () => {
-        const got = decide(row.command);
+        const got = decide(row.command, row.cwd);
         if (KNOWN_GAPS.has(row.id)) {
             assert.equal(got, 'allow',
                 `the gate now refuses ${row.id}; remove it from KNOWN_GAPS`);
