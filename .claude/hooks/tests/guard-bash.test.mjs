@@ -1424,17 +1424,24 @@ test('git diff from a session directory outside the project is refused (#216)', 
 });
 
 test('a command this hook checks is refused behind systemd-run, whatever its arguments (#216)', () => {
+    // The look-through refuses these first, as a diff read from a folder the
+    // hook cannot place.
     for (const command of [
         'systemd-run --user -P git diff -- .bashrc .ssh/id_ed25519',
         'systemd-run --user -P --working-directory=/tmp git diff -- x .env',
         'systemd-run --user -P -p WorkingDirectory=/tmp git diff -- x .env',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, /`git diff` naming/, command);
+    }
+    for (const command of [
         'systemd-run --user -P --setenv=HOME=/tmp git diff',
         'systemd-run --user -P -d git log -1',
         'systemd-run --user -P /usr/bin/git status',
         "systemd-run --user -P sh -c 'git log -1'",
-        // names the shell builds into a checked one
+        // a name the shell builds into a checked one
         'systemd-run --user -P g?t log -1',
-        'systemd-run --user -P {git,} log -1',
         'nice /usr/bin/systemd-run --user -P git log -1',
         'setarch x86_64 systemd-run --user -P git log -1',
     ]) {
@@ -1442,6 +1449,8 @@ test('a command this hook checks is refused behind systemd-run, whatever its arg
         assert.equal(r.status, 2, `${command}: ${r.stderr}`);
         assert.match(r.stderr, /systemd-run/, command);
     }
+    // Braces in a command name are refused before the systemd-run rule is reached.
+    assert.equal(run('systemd-run --user -P {git,} log -1').status, 2);
     // A command this hook does not check still runs behind it.
     assert.equal(run('systemd-run --user -P ls').status, 0);
 });
