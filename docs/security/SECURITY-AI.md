@@ -72,6 +72,146 @@ other repositories that carry this guard (canonical copy in Danathar/akmods,
 hash pinned by `.claude/hooks/tests/shell-reader.test.mjs`): a reading fix
 lands there first and is copied here, never edited here alone.
 
+### What the Bash guard refuses
+
+This summarizes `.claude/hooks/guard-bash.mjs`; its header comment and code are
+the full rules. Claude Code runs it before every Bash call, and it refuses when
+it cannot parse its input, hits an internal error or cannot finish within its
+time budget.
+
+The host rule and the tools around it:
+
+- The host rule's scripts, `sudo` and its relatives, `systemctl` changes (other
+  than `--user` changes to unrelated units), `service` (other than
+  `service --status-all`), `pkill` or `killall` naming dnsmasq or stubby, the
+  `dnsmasq` and `stubby` daemons except to validate a configuration or print
+  version or help, `tailscaled`, `tailscale` subcommands that are not
+  read-only, and `curl`, `wget` or inline `node` or Python code that names the
+  Tailscale API. `dns-upstream-check.py` runs only with `--no-reload` and a
+  scratch `--directory` and `--pid-file`.
+- Entering a long-lived container (`distrobox enter`, `toolbox run`,
+  `podman exec`, `docker attach`), and `podman run` or `docker run` with an
+  option outside a short list or a host mount outside the project and scratch
+  folders.
+- Options of `node --test`, pytest and coverage outside an allow list, the
+  `NODE_*`, `PYTHON*`, `PYTEST_*` and `COVERAGE_*` variables that can load code,
+  `bash -n` with a word that could turn the syntax-only mode off, and `xargs`
+  running anything outside a short list of read-only commands, because its
+  arguments arrive at run time.
+- `gh` writes that do not name `Danathar/dns-failover` (section 6), including
+  changing `gh api` calls to other paths, unknown `gh` command groups, GraphQL
+  mutations, and a new pull request without `--base main` and `--head <branch>`.
+- A `git push` that forces, mirrors, deletes a remote ref (`--delete`, `-d`,
+  `:branch`, `--prune`), uses `--repo`, or does not name the remote `origin`;
+  and `git remote` or `git config` changes that could redirect a push or its
+  credentials.
+
+Git commands that could run a program, or read or write a file:
+
+- **Write through git:** `--output=FILE` and its abbreviations. `--ext-diff`,
+  `git grep -O`, `--exec-path=DIR` and the options that make `fetch`, `pull`,
+  `clone`, `ls-remote` or `archive` run a named program are refused too.
+- **Plain-file read:** `git diff` can print any path as a plain file, with no
+  option at all. Refused: `--no-index`; an operand outside the checkout, written
+  absolute, with `..` or with a leading tilde; and an operand naming a file that
+  can hold secrets (`.env`, `.env.*`, `.netrc`, `*.pem`, `*.key` and SSH private
+  keys such as `id_ed25519`).
+- **Option that reads a file:** `git --shallow-file FILE`, whose error message
+  can print a line of the file.
+- **Named repository:** `--git-dir`, `--bare` and `--work-tree` before the git
+  subcommand. `.claude/settings.json` sets `safe.bareRepository=explicit` so git
+  does not pick up a bare repository committed in a branch, but a repository
+  that is named gets past that setting.
+- **Configuration override:** `git -c` or `--config-env` naming a `safe.*` key
+  such as `safe.bareRepository`, in any letter case, or a key that makes git run
+  a program, read other configuration or redirect a push.
+- **Environment:** a `GIT_*`, pager or editor variable such as
+  `GIT_EXTERNAL_DIFF`, set in front of git, or named by `export`, `declare -x`
+  or `typeset -x` earlier on the same command line. Commit identity, a few
+  harmless switches, and a pager or editor set to a no-op such as `cat` pass.
+- **Configuration removal:** `.claude/settings.json` passes that setting through
+  `GIT_CONFIG_*` variables. Refused: `unset` or `env -u` (or `env --unset`)
+  naming one of them, or naming a word the shell would rewrite first; git after
+  `export -n`, `declare +x` or `typeset +x` of one on the same line; overwriting
+  one with a statement of its own or with `declare`, `typeset`, `local` or
+  `readonly`; and git run behind `env -i`, `--ignore-environment`, a lone `-`,
+  `exec -c` or `setpriv --reset-env`, which clear the environment.
+- **Configuration reach:** assigning `HOME`, `XDG_CONFIG_HOME` (where git finds
+  its global configuration) or `PATH` (which program runs as git), in front of
+  a command, through `env`, as a statement of its own or with `export`,
+  `declare`, `typeset`, `local` or `readonly`. The same names and the
+  `GIT_CONFIG_*` ones are refused as targets of `read`, `mapfile`, `readarray`,
+  `getopts`, `printf -v`, `let` or a `for` or `select` loop, and anywhere in an
+  arithmetic command or expansion, even one that only reads them.
+- **Directory change:** the hook follows `cd` and `pushd` from the folder the
+  session is in, including one an earlier call moved to. The folder counts as
+  outside the checkout or unknown after a `cd` or `pushd` it cannot place
+  inside, after `popd`, and for a command run through `env -C`, `env --chdir`,
+  `chroot`, `nsenter`, `unshare -w` (or `--wd`, `-R`, `--root`) or
+  `find -execdir`. From there, or with `git -C` leading outside, `git diff` may
+  not name a relative path after `--`, or give two or more operands; pytest and
+  relative container mounts are refused after such a move too. `systemd-run` in
+  front of a command the hook checks is refused whatever its arguments.
+
+How the hook finds the command to check:
+
+- **Compound command:** every part of a line is checked, including later lines,
+  what follows `&&`, `||`, `;` or `|`, subshells, and the command after a shell
+  word of a compound command such as `if`, `then`, `do`, `while`, `!` or `{`.
+- **Comment:** an apostrophe, double quote or trailing backslash in a comment
+  hides nothing on the lines after it. A `#` inside `(( ))`, `${ }` or backticks
+  does not hide what bash still runs after it.
+- **Here-document:** a body with a quoted delimiter (`<<'EOF'`) is data, though
+  one fed to a shell or Python as its program is still examined. Command
+  substitutions in an unquoted body are checked, and a quote mark in a body
+  hides nothing after it.
+- **Shell expansion:** a command substitution, `$( )` or backticks, is checked
+  as a command, also inside double quotes. `$'...'` strings are decoded as bash
+  decodes them, and one the hook could misread (holding `\'`, for example) is
+  refused. In `git diff` operands, brace expansion and a leading tilde are read
+  before the path rules above.
+- **Name spelling:** `$'git'` is git. A wildcard or extglob path such as
+  `/usr/bin/g?t` or `/usr/bin/g@(i)t` is checked as the program it can match,
+  and refused if it can match several. A brace group that builds a checked
+  command name (`{git,}`) is refused.
+- **Wrapper:** the hook looks through a wrapper such as `env` (including
+  `env -S`), `exec`, `timeout`, `flock`, `watch`, `taskset`, `chrt`, `ionice`,
+  `unshare` or `find -exec` to the command it runs, and into `eval` and `sh -c`
+  strings.
+- **Unlisted program:** behind a program the hook has no rule for, such as
+  `setarch`, `prlimit`, `strace` or `script -qc`, a later word or command string
+  that names a command the hook checks is checked as though it stood alone.
+  Programs that only treat words as text, such as `echo` and `grep`, are exempt.
+
+### What the Bash guard does not refuse
+
+The guard is not a sandbox, and this list is not complete. Getting past it
+permits nothing: `AGENTS.md` and this policy still apply.
+
+- Deliberate disguise: a command name or path held in a variable or produced by
+  a substitution, or a script written to disk and then run.
+- A redirection on a git command, whose target file the hook does not check:
+  `git diff HEAD >.env`, `>.env git diff HEAD`, `git log --stdin <.env`.
+- Brace expansion that builds an option: `git log -p --outpu{t,t}=.env -1`.
+- `git branch -D topic` and the other ways to force-delete, move or rename over
+  a local branch.
+- A `--jq` filter that reads the environment on a read-only `gh` command
+  (`--jq env`), which can print a token.
+- `git blame --contents FILE` and `skopeo inspect --registries-conf FILE`, which
+  read the file they name.
+- One of the host rule's scripts named directly behind a program the hook has no
+  rule for (`setarch x86_64 ./tailscale-dns-failover/monitor.py`).
+- Many commands run from outside the checkout, such as `git status` after a
+  `cd` out of it. The secret-file rule covers `git diff` operands only, not
+  other ways to print a file.
+
+`.claude/settings.json` pre-approves none of the `git branch`, `git blame`,
+`skopeo` or `gh` commands above. `KNOWN_GAPS` in
+`.claude/hooks/tests/gate-refusal-corpus.test.mjs` lists the rows of the shared
+refusal corpus (`tests/fixtures/gate-refusal-corpus.json`) that run here and
+still get through. `tests/unit/test_gate_refusal_docs.py` fails when a class of
+refusal rows in that corpus is not mentioned in these two subsections.
+
 ## 3. The installer
 
 `install-dns-failover.sh` runs as root and replaces `/etc/dnsmasq.conf`.

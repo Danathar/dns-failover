@@ -221,6 +221,10 @@
   prose: narrative: assets, trust boundaries and attackers
 ## 2. The host rule
   prose: unchecked: the commands the host rule forbids and where the Bash guard covers it
+### What the Bash guard refuses
+  joined: tests/unit/test_gate_refusal_docs.py
+### What the Bash guard does not refuse
+  joined: tests/unit/test_gate_refusal_docs.py
 ## 3. The installer
   prose: unchecked: the installer's check and restore steps; policies/installer-safety.json checks their order, not this text
 ## 4. Credentials, the tailnet and site-specific data
