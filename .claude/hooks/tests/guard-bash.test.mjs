@@ -2038,3 +2038,24 @@ for (const [body, rest] of closeParenRows) {
         assert.equal(closeParen(body + rest, 2), body.length);
     });
 }
+
+test('a protected script the look-through lets pass is still refused behind systemd-run or flatpak-spawn (#217)', () => {
+    // The look-through allows `dns-upstream-check.py --help` run directly, so
+    // only the protected-operand check after it refuses these.
+    for (const [command, wrapper] of [
+        ['flatpak-spawn --host ./dns-upstream-check.py --help', '`flatpak-spawn ./dns-upstream-check.py`'],
+        ['flatpak-spawn --host python3 dns-upstream-check.py --help', '`flatpak-spawn dns-upstream-check.py`'],
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.ok(r.stderr.includes(wrapper), `${command}: ${r.stderr}`);
+    }
+    assert.equal(run('./dns-upstream-check.py --help').status, 0);
+});
+
+test('the systemd-run refusal says why it cannot place the command (#217)', () => {
+    const r = run('systemd-run --user -P /usr/bin/git status');
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /in the home folder or a folder its options pick, without the GIT_CONFIG_\* settings env in \.claude\/settings\.json, so no check here/);
+    assert.match(r.stderr, /can place what it reads\. Run the command directly\./);
+});
