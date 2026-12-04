@@ -1455,12 +1455,23 @@ test('git log and git show are refused once the shell has left the project (#220
         'x="$(git log -1)"',
         'x="$(cd tests && git log -1)"',
         `cd /tmp && git -C ${PROJECT} log -1`,
+        // a `git -C` from a shell still inside the project is not judged by this rule
+        'git -C ../wt log -1',
+        'git -C ../wt show HEAD',
     ]) {
         const r = run(command);
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);
     }
     assert.equal(run(`git -C ${PROJECT} log -1`, 'Bash', { cwd: WORK2 }).status, 0);
     assert.equal(run(`cd ${PROJECT} && git log -1`, 'Bash', { cwd: WORK2 }).status, 0);
+    // The refusal says what was refused, why, and how to go on.
+    const message =
+        'Blocked: `git log` run from a folder outside the checkout, or one this hook cannot place inside it ' +
+        "(a cd, pushd or wrapper on this line, or a cd from an earlier call); git reads that folder's repository " +
+        'and configuration, which can make it run a program. Change back to the checkout by its full path as a ' +
+        'call of its own, then run git.';
+    const { stderr } = run('cd /tmp && git log -p -1');
+    assert.ok(stderr.includes(message), stderr);
 });
 
 test('a command this hook checks is refused behind systemd-run, whatever its arguments (#216)', () => {
