@@ -1462,6 +1462,27 @@ test('git log and git show are refused once the shell has left the project (#220
         const r = run(command);
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);
     }
+    // An array assignment's `(` is part of the assignment, not a subshell or
+    // cd: its elements are words, and the substitutions in them still run here.
+    for (const command of [
+        'x=("$(git log -1)")',
+        'x+=("`git log -1`" b)',
+        'declare -a x=("$(git show HEAD)")',
+        'x=([0]="$(git log -1)"); git log -1',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+    for (const command of [
+        'x=("$(git log --output=x -1)")',
+        'x=("$(cd /tmp && git log -1)")',
+        'x=(a); cd /tmp; git log -1',
+        // a list this hook cannot read with certainty keeps the stricter reading
+        'x=(${y} "$(git log -1)")',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    }
     assert.equal(run(`git -C ${PROJECT} log -1`, 'Bash', { cwd: WORK2 }).status, 0);
     assert.equal(run(`cd ${PROJECT} && git log -1`, 'Bash', { cwd: WORK2 }).status, 0);
     // The refusal says what was refused, why, and how to go on.
@@ -1508,6 +1529,52 @@ test('a command this hook checks is refused behind systemd-run, whatever its arg
     assert.equal(run('systemd-run --user -P {git,} log -1').status, 2);
     // A command this hook does not check still runs behind it.
     assert.equal(run('systemd-run --user -P ls').status, 0);
+});
+
+test('a command this hook checks is refused behind flatpak-spawn and bwrap, whatever its arguments', () => {
+    for (const command of [
+        'flatpak-spawn --host --directory=/tmp git diff -- x .env',
+        'flatpak-spawn --host --env=GIT_EXTERNAL_DIFF=/tmp/x git diff',
+        'flatpak-spawn --host --env=HOME=/tmp git log -1',
+        'flatpak-spawn --host --clear-env git log -1',
+        'flatpak-spawn --host env -C /tmp git diff -- x .env',
+        'bwrap --bind / / --chdir /tmp git diff -- x .env',
+        'bwrap --dev-bind / / --chdir=/tmp git diff -- x .env',
+        'bwrap --bind / / --chdir /tmp git log -1',
+        'bwrap --bind / / git status',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    }
+    // A command string an argument carries is read too.
+    for (const command of [
+        "bwrap --bind / / script -qc 'git diff --no-index /dev/null .env' /dev/null",
+        "bwrap --bind / / --chdir /tmp env -S 'git diff -- x .env'",
+        "bwrap --bind / / script -qc 'git push --force origin main' /dev/null",
+        "bwrap --bind / / script -qc 'tailscale up' /dev/null",
+        "flatpak-spawn --host script -qc 'git push --force origin main' /dev/null",
+        "systemd-run --user -P script -qc 'tailscale up' /dev/null",
+        "bwrap --bind / / script -qc './install-dns-failover.sh' /dev/null",
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    }
+    // A command this hook does not check still runs behind them.
+    assert.equal(run('flatpak-spawn --host ls').status, 0);
+    assert.equal(run('bwrap --bind / / ls').status, 0);
+    assert.equal(run("bwrap --bind / / script -qc 'ls -l' /dev/null").status, 0);
+});
+
+test('git diff refuses an operand written through $HOME, as it refuses ~', () => {
+    for (const command of [
+        'git diff -- "$HOME/.bashrc" README.md',
+        'git diff ${HOME}/.bashrc README.md',
+        'git diff -- $HOME/.bashrc README.md',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, /outside the checkout/, command);
+    }
 });
 
 test('every refusal carries the repository guidance', () => {
