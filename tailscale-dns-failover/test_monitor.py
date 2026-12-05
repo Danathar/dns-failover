@@ -107,6 +107,73 @@ class MonitorTests(unittest.TestCase):
         self.tick(100)
         self.assertEqual(len(self.api.writes), 1)
 
+    def test_rejected_disable_does_not_restore_manual_off(self):
+        self.config['auto_restore'] = True
+        self.tick(0)
+        self.tick(20)
+        with patch.object(self.api, 'put', side_effect=RuntimeError('rejected')):
+            with self.assertRaisesRegex(RuntimeError, 'rejected'):
+                self.tick(40)
+        self.assertNotIn('restore_config', self.state)
+        self.api.value['preferences']['overrideLocalDNS'] = False
+        for now in range(60, 440, 20):
+            self.tick(now, primary=True)
+        self.assertEqual(self.api.writes, [])
+
+    def test_failed_prewrite_read_drops_ownership(self):
+        self.config['auto_restore'] = True
+        self.tick(0)
+        self.tick(20)
+        with patch.object(self.api, 'get', side_effect=[self.api.get(), RuntimeError('unavailable')]):
+            with self.assertRaisesRegex(RuntimeError, 'unavailable'):
+                self.tick(40)
+        self.assertNotIn('restore_config', self.state)
+        self.assertEqual(self.api.writes, [])
+
+    def test_unknown_write_outcome_retains_ownership(self):
+        self.config['auto_restore'] = True
+        self.tick(0)
+        self.tick(20)
+        with patch.object(self.api, 'get', side_effect=[self.api.get(), self.api.get(),
+                                                       RuntimeError('unavailable')]):
+            with patch.object(self.api, 'put', side_effect=RuntimeError('response lost')):
+                with self.assertRaisesRegex(RuntimeError, 'response lost'):
+                    self.tick(40)
+        self.assertIn('restore_config', self.state)
+
+    def test_lost_response_after_applied_disable_keeps_ownership(self):
+        self.config['auto_restore'] = True
+        self.tick(0)
+        self.tick(20)
+        apply = self.api.put
+
+        def apply_then_lose_response(value):
+            apply(value)
+            raise RuntimeError('response lost')
+
+        with patch.object(self.api, 'put', side_effect=apply_then_lose_response):
+            with self.assertRaisesRegex(RuntimeError, 'response lost'):
+                self.tick(40)
+        self.assertIs(self.api.value['preferences']['overrideLocalDNS'], False)
+        self.assertIn('restore_config', self.state)
+        for now in range(60, 360, 20):
+            self.tick(now, primary=True)
+        self.assertEqual(len(self.api.writes), 1)
+        self.tick(360, primary=True)
+        self.assertEqual(len(self.api.writes), 2)
+        self.assertIs(self.api.value['preferences']['overrideLocalDNS'], True)
+
+    def test_disabled_auto_restore_discards_old_ownership(self):
+        self.fail()
+        self.api.value['preferences']['overrideLocalDNS'] = True
+        for now in range(60, 400, 20):
+            self.tick(now, primary=True)
+        self.assertNotIn('restore_config', self.state)
+        self.api.value['preferences']['overrideLocalDNS'] = False
+        self.config['auto_restore'] = True
+        self.tick(400, primary=True)
+        self.assertEqual(len(self.api.writes), 1)
+
     def test_unrelated_profile_is_not_changed(self):
         self.config['expected_resolver_id'] = 'another-profile'
         self.tick(0)

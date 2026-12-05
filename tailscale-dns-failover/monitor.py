@@ -199,12 +199,14 @@ def without_override(value):
     return value
 
 
-def update(client, current, enabled):
+def update(client, current, enabled, before_put=None):
     # Re-read before changing a complete configuration to catch intervening edits.
     if client.get() != current:
         raise RuntimeError('DNS configuration changed during check; retrying later')
     desired = copy.deepcopy(current)
     desired['preferences']['overrideLocalDNS'] = enabled
+    if before_put is not None:
+        before_put()
     client.put(desired)
     if client.get() != desired:
         raise RuntimeError('DNS update could not be verified; inspect the console')
@@ -221,6 +223,8 @@ def tick(config, state, primary_ok, backup_ok, now, client, persist):
     state['last_check'] = now
     if primary_ok:
         state['failures'] = 0
+        if not config.get('auto_restore', False):
+            state.pop('restore_config', None)
         state.setdefault('healthy_since', now)
         should_restore = (config.get('auto_restore', False)
                           and 'restore_config' in state
@@ -246,7 +250,25 @@ def tick(config, state, primary_ok, backup_ok, now, client, persist):
             # its response is lost. Only this exact configuration can be restored.
             state['restore_config'] = current
             persist(state)
-            update(client, current, False)
+            sent = False
+
+            def mark_sent():
+                nonlocal sent
+                sent = True
+
+            try:
+                update(client, current, False, before_put=mark_sent)
+            except Exception:
+                clear = not sent
+                if sent:
+                    try:
+                        clear = client.get()['preferences']['overrideLocalDNS']
+                    except Exception:
+                        pass  # The write outcome is unknown; retain ownership.
+                if clear:
+                    state.pop('restore_config', None)
+                    persist(state)
+                raise
             print('ControlD failed three checks; tailnet DNS override disabled', flush=True)
         return
     baseline = state['restore_config']
