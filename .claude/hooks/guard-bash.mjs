@@ -2265,7 +2265,23 @@ function checkSegment(words, state) {
             const { braces, names } = builtNames(a);
             return braces || names.length > 0;
         };
-        const hidden = args.find((a) => isInteresting(a) || built(a));
+        // A command string an argument carries (`script -qc 'git push'`,
+        // `env -S 'git diff -- x .env'`) runs there too: refuse it when it
+        // names a checked or protected command, or is refused on its own.
+        const named = (piece) => Boolean(piece) && (isInteresting(piece) || built(piece));
+        const names = (t) => t.split(COMMAND_STRING_SEPARATORS).some(named);
+        const carries = (a) => {
+            for (const text of commandStrings(a)) {
+                spend();
+                if (names(text) || names(unquoted(text)) || MISREAD_ANSI_C.test(text)) return true;
+                if (tokenize(text).some((seg) => seg.some(named) || (seg.length > 0 && builtNames(seg[0], true).names.length > 0))) {
+                    return true;
+                }
+                if (checkCommand(text, Object.create(state))) return true;
+            }
+            return false;
+        };
+        const hidden = args.find((a) => isInteresting(a) || built(a) || carries(a));
         if (hidden !== undefined) {
             return block(
                 `Blocked: \`${cmd} ... ${hidden}\`; ${cmd} starts its command in a folder its options pick, or ` +

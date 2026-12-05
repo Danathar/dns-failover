@@ -1546,9 +1546,23 @@ test('a command this hook checks is refused behind flatpak-spawn and bwrap, what
         const r = run(command);
         assert.equal(r.status, 2, `${command}: ${r.stderr}`);
     }
+    // A command string an argument carries is read too.
+    for (const command of [
+        "bwrap --bind / / script -qc 'git diff --no-index /dev/null .env' /dev/null",
+        "bwrap --bind / / --chdir /tmp env -S 'git diff -- x .env'",
+        "bwrap --bind / / script -qc 'git push --force origin main' /dev/null",
+        "bwrap --bind / / script -qc 'tailscale up' /dev/null",
+        "flatpak-spawn --host script -qc 'git push --force origin main' /dev/null",
+        "systemd-run --user -P script -qc 'tailscale up' /dev/null",
+        "bwrap --bind / / script -qc './install-dns-failover.sh' /dev/null",
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    }
     // A command this hook does not check still runs behind them.
     assert.equal(run('flatpak-spawn --host ls').status, 0);
     assert.equal(run('bwrap --bind / / ls').status, 0);
+    assert.equal(run("bwrap --bind / / script -qc 'ls -l' /dev/null").status, 0);
 });
 
 test('git diff refuses an operand written through $HOME, as it refuses ~', () => {
