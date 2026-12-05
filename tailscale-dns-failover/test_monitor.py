@@ -141,6 +141,28 @@ class MonitorTests(unittest.TestCase):
                     self.tick(40)
         self.assertIn('restore_config', self.state)
 
+    def test_lost_response_after_applied_disable_keeps_ownership(self):
+        self.config['auto_restore'] = True
+        self.tick(0)
+        self.tick(20)
+        apply = self.api.put
+
+        def apply_then_lose_response(value):
+            apply(value)
+            raise RuntimeError('response lost')
+
+        with patch.object(self.api, 'put', side_effect=apply_then_lose_response):
+            with self.assertRaisesRegex(RuntimeError, 'response lost'):
+                self.tick(40)
+        self.assertIs(self.api.value['preferences']['overrideLocalDNS'], False)
+        self.assertIn('restore_config', self.state)
+        for now in range(60, 360, 20):
+            self.tick(now, primary=True)
+        self.assertEqual(len(self.api.writes), 1)
+        self.tick(360, primary=True)
+        self.assertEqual(len(self.api.writes), 2)
+        self.assertIs(self.api.value['preferences']['overrideLocalDNS'], True)
+
     def test_disabled_auto_restore_discards_old_ownership(self):
         self.fail()
         self.api.value['preferences']['overrideLocalDNS'] = True
