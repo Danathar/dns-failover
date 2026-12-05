@@ -143,10 +143,10 @@ class MonitorTests(unittest.TestCase):
 
     def test_disabled_auto_restore_discards_old_ownership(self):
         self.fail()
+        self.api.value['preferences']['overrideLocalDNS'] = True
         for now in range(60, 400, 20):
             self.tick(now, primary=True)
         self.assertNotIn('restore_config', self.state)
-        self.api.value['preferences']['overrideLocalDNS'] = True
         self.api.value['preferences']['overrideLocalDNS'] = False
         self.config['auto_restore'] = True
         self.tick(400, primary=True)
