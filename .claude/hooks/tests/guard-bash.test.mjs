@@ -1633,6 +1633,9 @@ test('a cd on a line that sets CDPATH is not followed (#232)', () => {
         ['declare CDPATH=/tmp; pushd x && git log -1', /`git log` run from a folder outside/],
         ['readonly CDPATH=/tmp; cd x && git log -1', /`git log` run from a folder outside/],
         ['CDPATH=/tmp; x="$(cd x && git log -1)"', /`git log` run from a folder outside/],
+        // The name attached to an option letter still sets it.
+        ['printf -vCDPATH %s "$HOME"; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        ['read -raCDPATH <<< "$HOME"; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
         // A `/` later in the target does not stop bash searching CDPATH.
         ['CDPATH=/tmp; cd tests/unit && git log -1', /`git log` run from a folder outside/],
     ]) {

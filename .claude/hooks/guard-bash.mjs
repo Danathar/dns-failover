@@ -2375,8 +2375,9 @@ function untrackedDirectoryChange(words) {
 // `declare`/`readonly`/`read CDPATH`, a nameref to it) cdTarget() cannot tell
 // where a cd on that line lands. Any mention of the name counts, wherever it
 // stands on the line, as a fail-closed reading: it can only leave the folder
-// unknown.
-const SETS_CDPATH = /(?<![A-Za-z0-9_])CDPATH(?![A-Za-z0-9_])/;
+// unknown. Nothing is asked of the character before it, because an option can
+// carry the name attached (`printf -vCDPATH`, `read -raCDPATH`).
+const SETS_CDPATH = /CDPATH(?![A-Za-z0-9_])/;
 
 // `$'...'` strings whose end is easy to misplace: one holding an escaped quote
 // (`$(printf $'\'') ...`), or `\c` before a quote or backslash (`$'\c\\'`).
