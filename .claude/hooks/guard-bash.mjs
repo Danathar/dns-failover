@@ -55,6 +55,10 @@
 //     plain files with no flag at all. After a folder change out of the
 //     checkout (cd, pushd, `git -C`, `env -C`, a wrapper) a relative path is
 //     outside it too: every path after `--`, and two or more operands.
+//   - `git log` and `git show` from a shell or wrapper that has left the
+//     checkout (cd, pushd, `env -C`, a session directory outside it), also
+//     inside a substitution, unless `git -C` brings git back inside: they
+//     read the repository and configuration of the folder they run in.
 //   - an assignment to HOME, XDG_CONFIG_HOME or PATH (or `NAME+=`): in front
 //     of any command, through `env NAME=value`, as a statement of its own,
 //     or as an operand of export/declare/typeset/local/readonly. The first
@@ -722,7 +726,28 @@ function checkGit(args, inlineEnv = {}, exported = {}, state = {}) {
     if (sub === 'remote') return checkGitRemote(rest);
     if (sub === 'config') return checkGitConfig(rest);
     if (sub === 'diff') return checkGitDiff(rest, chdirs, state);
+    if (sub === 'log' || sub === 'show') return checkGitHistory(sub, chdirs, state);
     return null;
+}
+
+/**
+ * `git log` and `git show` are pre-approved and read the repository of the
+ * folder they run in, with its configuration, which can name a program to run.
+ * So a shell or wrapper that has left the checkout (`cd /tmp && git log -p`,
+ * also inside a substitution) may not run them there, unless `git -C` brings
+ * git back inside. A `git -C` from a shell that is still inside is not judged
+ * here.
+ */
+function checkGitHistory(sub, chdirs, state) {
+    if (cwdInProject(state)) return null;
+    const dir = gitDirectory(chdirs, state);
+    if (dir !== null && pathInProject(dir)) return null;
+    return block(
+        `Blocked: \`git ${sub}\` run from a folder outside the checkout, or one this hook cannot place inside it ` +
+            '(a cd, pushd or wrapper on this line, or a cd from an earlier call); git reads that folder\'s repository ' +
+            'and configuration, which can make it run a program. Change back to the checkout by its full path as a ' +
+            'call of its own, then run git.'
+    );
 }
 
 /** Writes to push-redirecting config keys (`git config remote.origin.url ...`). */

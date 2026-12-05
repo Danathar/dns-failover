@@ -1423,27 +1423,82 @@ test('git diff from a session directory outside the project is refused (#216)', 
     assert.equal(run('git diff -- README.md', 'Bash', { cwd: PROJECT }).status, 0);
 });
 
-test('a command this hook checks is refused behind systemd-run, whatever its arguments (#216)', () => {
-    // The look-through refuses these first, as a diff read from a folder the
-    // hook cannot place.
+test('git log and git show are refused once the shell has left the project (#220)', () => {
+    const refusal = /`git (log|show)` run from a folder outside the checkout/;
     for (const command of [
-        'systemd-run --user -P git diff -- .bashrc .ssh/id_ed25519',
-        'systemd-run --user -P --working-directory=/tmp git diff -- x .env',
-        'systemd-run --user -P -p WorkingDirectory=/tmp git diff -- x .env',
+        'x="$(cd /tmp && git log -p -1)"',
+        'x="`cd /tmp && git log -p -1`"',
+        'echo "$(cd /tmp && git show)"',
+        'cd /tmp && git log -p -1',
+        'pushd /tmp; git show HEAD',
+        'popd; git log -1',
+        "cd /tmp && sh -c 'git log -1'",
+        'env -C /tmp git log -p -1',
+        'find /tmp -maxdepth 0 -execdir git log -1 \\;',
+        'cd /tmp && git -C sub log -1',
+        // these two passed before: neither brings git back into the project
+        'cd /etc && git -C "" log -1',
+        'env -C /etc -S "git log -1"',
     ]) {
         const r = run(command);
         assert.equal(r.status, 2, `${command}: ${r.stderr}`);
-        assert.match(r.stderr, /`git diff` naming/, command);
+        assert.match(r.stderr, refusal, command);
+    }
+    // The Bash tool keeps a cd from an earlier call.
+    for (const command of ['git log -p -1', 'git show HEAD']) {
+        const r = run(command, 'Bash', { cwd: WORK2 });
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, refusal, command);
+    }
+    for (const command of [
+        'echo "$(git log -1)"',
+        'x="$(git log -1)"',
+        'x="$(cd tests && git log -1)"',
+        `cd /tmp && git -C ${PROJECT} log -1`,
+        // a `git -C` from a shell still inside the project is not judged by this rule
+        'git -C ../wt log -1',
+        'git -C ../wt show HEAD',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+    assert.equal(run(`git -C ${PROJECT} log -1`, 'Bash', { cwd: WORK2 }).status, 0);
+    assert.equal(run(`cd ${PROJECT} && git log -1`, 'Bash', { cwd: WORK2 }).status, 0);
+    // The refusal says what was refused, why, and how to go on.
+    const message =
+        'Blocked: `git log` run from a folder outside the checkout, or one this hook cannot place inside it ' +
+        "(a cd, pushd or wrapper on this line, or a cd from an earlier call); git reads that folder's repository " +
+        'and configuration, which can make it run a program. Change back to the checkout by its full path as a ' +
+        'call of its own, then run git.';
+    const { stderr } = run('cd /tmp && git log -p -1');
+    assert.ok(stderr.includes(message), stderr);
+});
+
+test('a command this hook checks is refused behind systemd-run, whatever its arguments (#216)', () => {
+    // The look-through refuses these first, as a diff or a history read from a
+    // folder the hook cannot place.
+    for (const [command, first] of [
+        ['systemd-run --user -P git diff -- .bashrc .ssh/id_ed25519', /`git diff` naming/],
+        ['systemd-run --user -P --working-directory=/tmp git diff -- x .env', /`git diff` naming/],
+        ['systemd-run --user -P -p WorkingDirectory=/tmp git diff -- x .env', /`git diff` naming/],
+        ['systemd-run --user -P -d git log -1', /`git log` run from a folder outside/],
+        ["systemd-run --user -P sh -c 'git log -1'", /`git log` run from a folder outside/],
+        ['nice /usr/bin/systemd-run --user -P git log -1', /`git log` run from a folder outside/],
+        ['setarch x86_64 systemd-run --user -P git log -1', /`git log` run from a folder outside/],
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, first, command);
     }
     for (const command of [
         'systemd-run --user -P --setenv=HOME=/tmp git diff',
-        'systemd-run --user -P -d git log -1',
+        'systemd-run --user -P -d git status',
         'systemd-run --user -P /usr/bin/git status',
-        "systemd-run --user -P sh -c 'git log -1'",
+        "systemd-run --user -P sh -c 'git status'",
         // a name the shell builds into a checked one
         'systemd-run --user -P g?t log -1',
-        'nice /usr/bin/systemd-run --user -P git log -1',
-        'setarch x86_64 systemd-run --user -P git log -1',
+        'nice /usr/bin/systemd-run --user -P git status',
+        'setarch x86_64 systemd-run --user -P git status',
     ]) {
         const r = run(command);
         assert.equal(r.status, 2, `${command}: ${r.stderr}`);
@@ -1831,11 +1886,9 @@ const diffAllowed = [
     'cd tests && git diff -- a b',
     'cd tests && git diff -- ../README.md',
     'git -C tests diff -- ../README.md',
-    'cd /etc && git -C "" log -1',
     'cd /etc && git diff --stat HEAD',
     'cd /etc && git diff HEAD@{1}',
     'git -C ../wt diff --stat',
-    'env -C /etc -S "git log -1"',
 ];
 
 for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed]) {
