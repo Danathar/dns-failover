@@ -558,6 +558,10 @@ function arithmeticExpressions(input) {
 // A folder operand the shell rewrites before the program sees it.
 const EXPANDING_PATH = /[$`~{*?[\\]/;
 
+// A parameter expansion in a word (`$PWD`, `${X}`, `$1`, `$@`), not a `$(...)`
+// substitution, a `$'...'` or `$"..."` string or a lone `$`.
+const PARAMETER_EXPANSION = /\$(?:[A-Za-z_{0-9@*#?!$-])/;
+
 // The file shapes that hold secrets, matched on the last part of the path.
 const SECRET_FILE = /^(?:\.env(?:\..*)?|\.netrc|.*\.(?:pem|key)|id_(?:rsa|dsa|ecdsa|ed25519))$/i;
 
@@ -587,6 +591,12 @@ function gitDirectory(chdirs, state) {
 function leavesProject(path, dir, away) {
     // `$HOME/x` and `${HOME}/x` are `~/x` once bash has expanded them.
     if (path.startsWith('~') || /^\$\{?HOME\b/.test(path)) return true;
+    // Any other variable is a path part this hook cannot read: `$PWD/../x`
+    // climbs out of the checkout, `$OLDPWD/x` and `$TMPDIR/x` may lie anywhere,
+    // and `a$X` takes in whatever X holds. A command substitution is left to
+    // the rules below: its output is unknown too, but it is read as a revision
+    // (`git diff $(git merge-base HEAD origin/main) monitor.py`).
+    if (PARAMETER_EXPANSION.test(path)) return true;
     // `HEAD..main` is a revision range; only `..` as a whole path part climbs.
     const climbs = isAbsolute(path) || path.split('/').includes('..');
     if (!climbs) return away;
@@ -1720,6 +1730,9 @@ function cdTarget(args, state) {
     const target = args.find((a) => !a.startsWith('-'));
     const base = cwdOf(state);
     if (target === undefined || target === '-' || base === null || EXPANDING_PATH.test(target)) return null;
+    // With CDPATH set on the line (SETS_CDPATH), bash searches it for any
+    // target that does not start with `/`, `.` or `..` as a whole part.
+    if (state.cdpath && !/^(?:\/|\.\.?(?:\/|$))/.test(target)) return null;
     const dir = resolve(base, target);
     return pathInProject(dir) ? dir : null;
 }
@@ -2357,6 +2370,14 @@ function untrackedDirectoryChange(words) {
     return k === -1 || !CHDIR.has(words[k]);
 }
 
+// bash looks a relative `cd DIR` up in $CDPATH before the current folder, so
+// once a line sets it (`CDPATH=/tmp`, `CDPATH=(/tmp)`, `export CDPATH=...`,
+// `declare`/`readonly`/`read CDPATH`, a nameref to it) cdTarget() cannot tell
+// where a cd on that line lands. Any mention of the name counts, wherever it
+// stands on the line, as a fail-closed reading: it can only leave the folder
+// unknown.
+const SETS_CDPATH = /(?<![A-Za-z0-9_])CDPATH(?![A-Za-z0-9_])/;
+
 // `$'...'` strings whose end is easy to misplace: one holding an escaped quote
 // (`$(printf $'\'') ...`), or `\c` before a quote or backslash (`$'\c\\'`).
 // Read in the wrong place, a command bash runs after the string is taken for
@@ -2471,6 +2492,8 @@ export function checkCommand(command, state = {}) {
     // substitutions and arithmetic from the whole line.
     const segments = tokenize(withoutArrayLists(command));
     if (segments.some(untrackedDirectoryChange)) state.cwd = null;
+    // Kept on the state, so a substitution on this line inherits it.
+    if (SETS_CDPATH.test(command)) state.cdpath = true;
     const startedInProject = cwdInProject(state);
     for (const expr of arithmeticExpressions(command)) {
         const r = checkArithmetic(expr, `((${expr}`);

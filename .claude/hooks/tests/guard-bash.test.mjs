@@ -1597,6 +1597,54 @@ test('git diff refuses an operand written through $HOME, as it refuses ~', () =>
     }
 });
 
+test('git diff refuses an operand built from any other variable, which can name a path outside (#231)', () => {
+    for (const command of [
+        'git diff -- "$PWD/../x" README.md',
+        'git diff "$PWD/../x" README.md',
+        'git diff -- ${PWD}/../x README.md',
+        'git diff -- "$OLDPWD/x" README.md',
+        'git diff -- README.md "$TMPDIR/x"',
+        'git diff -- README.md "a$X"',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, /outside the checkout/, command);
+    }
+    // A command substitution is still read as a revision.
+    assert.equal(run('git diff $(git merge-base HEAD origin/main) monitor.py').status, 0);
+});
+
+test('a command string behind flatpak-spawn or systemd-run is checked (#231)', () => {
+    for (const command of [
+        "flatpak-spawn --host env -S 'git diff --no-index /dev/null .env'",
+        "systemd-run --user -P env -S 'git diff --no-index /dev/null .env'",
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    }
+});
+
+test('a cd on a line that sets CDPATH is not followed (#232)', () => {
+    for (const [command, refusal] of [
+        ['CDPATH=/tmp; cd x && git log -1', /`git log` run from a folder outside/],
+        ['CDPATH=(/tmp); cd tests && git diff -- x README.md', /`git diff` naming/],
+        ['CDPATH=$HOME; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        ['export CDPATH=/tmp; cd x && git log -1', /`git log` run from a folder outside/],
+        ['declare CDPATH=/tmp; pushd x && git log -1', /`git log` run from a folder outside/],
+        ['readonly CDPATH=/tmp; cd x && git log -1', /`git log` run from a folder outside/],
+        ['CDPATH=/tmp; x="$(cd x && git log -1)"', /`git log` run from a folder outside/],
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, refusal, command);
+    }
+    // bash does not search CDPATH for a target that starts with `./` or `/`.
+    assert.equal(run('CDPATH=/tmp; cd ./tests && git log -1').status, 0);
+    assert.equal(run(`CDPATH=/tmp; cd ${PROJECT}/tests && git log -1`).status, 0);
+    // Without CDPATH a cd into the checkout is followed as before.
+    assert.equal(run('cd tests && git log -1').status, 0);
+});
+
 test('every refusal carries the repository guidance', () => {
     const r = run('python3 monitor.py --dry-run');
     assert.equal(r.status, 2);

@@ -113,7 +113,8 @@ Git commands that could run a program, or read or write a file:
   `clone`, `ls-remote` or `archive` run a named program are refused too.
 - **Plain-file read:** `git diff` can print any path as a plain file, with no
   option at all. Refused: `--no-index`; an operand outside the checkout, written
-  absolute, with `..` or starting with `~`, `$HOME` or `${HOME}`; and an operand naming a file that
+  absolute, with `..`, starting with `~`, `$HOME` or `${HOME}`, or built from
+  any other variable such as `$PWD/../x`; and an operand naming a file that
   can hold secrets (`.env`, `.env.*`, `.netrc`, `*.pem`, `*.key` and SSH private
   keys such as `id_ed25519`).
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
@@ -146,7 +147,9 @@ Git commands that could run a program, or read or write a file:
 - **Directory change:** the hook follows `cd` and `pushd` from the folder the
   session is in, including one an earlier call moved to. The folder counts as
   outside the checkout or unknown after a `cd` or `pushd` it cannot place
-  inside, after `popd`, and for a command run through `env -C`, `env --chdir`,
+  inside, after a relative `cd` or `pushd` on a line that names `CDPATH`
+  (which bash searches first), after `popd`, and for a command run through
+  `env -C`, `env --chdir`,
   `chroot`, `nsenter`, `unshare -w` (or `--wd`, `-R`, `--root`) or
   `find -execdir`. From there, or with `git -C` leading outside, `git diff` may
   not name a relative path after `--`, or give two or more operands; pytest and
@@ -193,7 +196,10 @@ The guard is not a sandbox, and this list is not complete. Getting past it
 permits nothing: `AGENTS.md` and this policy still apply.
 
 - Deliberate disguise: a command name or path held in a variable or produced by
-  a substitution, or a script written to disk and then run.
+  a substitution (a `git diff` operand built from a variable is refused; one
+  produced by a substitution is not), or a script written to disk and then run.
+- `CDPATH` set outside the command line, for example in a shell profile: the
+  hook follows a relative `cd` as though it were unset.
 - A redirection on a git command, whose target file the hook does not check:
   `git diff HEAD >.env`, `>.env git diff HEAD`, `git log --stdin <.env`.
 - Brace expansion that builds an option: `git log -p --outpu{t,t}=.env -1`.
