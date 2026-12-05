@@ -113,7 +113,7 @@ Git commands that could run a program, or read or write a file:
   `clone`, `ls-remote` or `archive` run a named program are refused too.
 - **Plain-file read:** `git diff` can print any path as a plain file, with no
   option at all. Refused: `--no-index`; an operand outside the checkout, written
-  absolute, with `..` or with a leading tilde; and an operand naming a file that
+  absolute, with `..` or starting with `~`, `$HOME` or `${HOME}`; and an operand naming a file that
   can hold secrets (`.env`, `.env.*`, `.netrc`, `*.pem`, `*.key` and SSH private
   keys such as `id_ed25519`).
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
@@ -152,8 +152,10 @@ Git commands that could run a program, or read or write a file:
   not name a relative path after `--`, or give two or more operands; pytest and
   relative container mounts are refused after such a move too. So are `git log`
   and `git show` from a shell or wrapper that has left the checkout, unless
-  `git -C` brings git back inside. `systemd-run` in front of a command the hook
-  checks is refused whatever its arguments.
+  `git -C` brings git back inside. `systemd-run`, `flatpak-spawn` or `bwrap` in
+  front of a command the hook checks is refused whatever their arguments, and so
+  is a command string one of their arguments carries (`script -qc '...'`,
+  `env -S '...'`); a string handed to `echo`, `printf` or `grep` there is data.
 
 How the hook finds the command to check:
 

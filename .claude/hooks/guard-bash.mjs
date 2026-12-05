@@ -111,9 +111,11 @@
 //   - sudo / doas / pkexec / run0 / su / runuser in any position of a wrapper
 //     chain, including behind systemd-run, flatpak-spawn and `find -exec`.
 //   - any command this hook checks (git, python, pytest, node, a shell, ...)
-//     behind systemd-run, whatever its arguments: the service it starts runs
-//     in the home folder or a folder its options pick, without the settings
-//     env (#216).
+//     behind systemd-run, flatpak-spawn or bwrap, whatever their arguments,
+//     and a command string one of their arguments carries that names one
+//     (`script -qc '...'`, `env -S '...'`): the command runs in the home
+//     folder or a folder their options pick, without the settings env (#216).
+//     A string handed to echo, printf or grep there is data and not read.
 //   - systemctl subcommands that change state (start, stop, restart, reload,
 //     enable, disable, mask, kill, daemon-reload, edit, link, ...) unless the
 //     call is plainly `--user` and names none of dnsmasq, stubby or this
@@ -1787,6 +1789,21 @@ export function builtNames(word, commandWord = false) {
 }
 
 /**
+ * Whether a command string names a command this hook checks: a word of it
+ * split on COMMAND_STRING_SEPARATORS, as written or unquoted, or a word as the
+ * shell reads it (`$'\x67it'` decoded, `{git,}` kept whole). `named(word)` says
+ * whether a word names one; `builds(word)` whether the first word of a command,
+ * read as one the shell runs (`* push`), builds one. A `$'...'` string the
+ * reader may misread counts too. Shared by checkUnlistedProgram() and the
+ * systemd-run / flatpak-spawn / bwrap check, so both read a string alike.
+ */
+function stringNamesCommand(text, named, builds) {
+    const names = (t) => t.split(COMMAND_STRING_SEPARATORS).some(named);
+    if (names(text) || names(unquoted(text)) || MISREAD_ANSI_C.test(text)) return true;
+    return tokenize(text).some((seg) => seg.some(named) || (seg.length > 0 && builds(seg[0])));
+}
+
+/**
  * For a segment whose command is a program this hook neither checks nor steps
  * over (`setarch x86_64 git diff ...`, `prlimit ...`, `script -qc '...'`), the
  * refusal for the checked command it would run, or null. Each later word that
@@ -1839,16 +1856,11 @@ function checkUnlistedProgram(w, inlineEnv, state) {
             }
         }
         if (!refusal) {
+            const named = (piece) => Boolean(piece) && (namesCheckedCommand(piece) || builtCommand(piece).length > 0);
+            const builds = (word) => builtCommand(word, true).length > 0;
             for (const text of commandStrings(w[n])) {
                 spend();
-                const named = (piece) => Boolean(piece) && (namesCheckedCommand(piece) || builtCommand(piece).length > 0);
-                const names = (t) => t.split(COMMAND_STRING_SEPARATORS).some(named);
-                // The words as the shell reads them: `$'\x67it'` decoded, `{git,}` kept whole,
-                // and the first word of each command in it as one the shell runs (`* push`).
-                const read = () =>
-                    tokenize(text).some((seg) => seg.some(named) || (seg.length > 0 && builtCommand(seg[0], true).length > 0));
-                // A `$'...'` string the reader may misread is checked (and refused) too.
-                if (!names(text) && !names(unquoted(text)) && !read() && !MISREAD_ANSI_C.test(text)) continue;
+                if (!stringNamesCommand(text, named, builds)) continue;
                 refusal = checkCommand(text, Object.create(state));
                 if (refusal) break;
             }
@@ -2268,23 +2280,36 @@ function checkSegment(words, state) {
         // A command string an argument carries (`script -qc 'git push'`,
         // `env -S 'git diff -- x .env'`) runs there too: refuse it when it
         // names a checked or protected command, or is refused on its own.
+        // A string handed to a program that only prints or matches its
+        // arguments (`echo 'git is great'`, `printf -- '...'`) is data, so a
+        // word is not read as one when such a program comes right before it,
+        // with only options between. Any other word between, such as an
+        // option's value (`--unit echo script -qc '...'`), keeps the reading.
         const named = (piece) => Boolean(piece) && (isInteresting(piece) || built(piece));
-        const names = (t) => t.split(COMMAND_STRING_SEPARATORS).some(named);
-        const carries = (a) => {
+        const builds = (word) => builtNames(word, true).names.length > 0;
+        const data = (at) => {
+            let i = at - 1;
+            while (i >= 0 && args[i].startsWith('-')) i--;
+            return i >= 0 && ARGUMENT_ONLY_PROGRAMS.has(args[i]);
+        };
+        const carries = (a, at) => {
+            if (data(at)) return false;
             for (const text of commandStrings(a)) {
                 spend();
-                if (names(text) || names(unquoted(text)) || MISREAD_ANSI_C.test(text)) return true;
-                if (tokenize(text).some((seg) => seg.some(named) || (seg.length > 0 && builtNames(seg[0], true).names.length > 0))) {
-                    return true;
-                }
+                if (stringNamesCommand(text, named, builds)) return true;
                 if (checkCommand(text, Object.create(state))) return true;
             }
             return false;
         };
-        const hidden = args.find((a) => isInteresting(a) || built(a) || carries(a));
-        if (hidden !== undefined) {
+        const direct = args.find((a) => isInteresting(a) || built(a));
+        const carried = direct === undefined ? args.find((a, at) => carries(a, at)) : undefined;
+        if (direct !== undefined || carried !== undefined) {
+            const what =
+                direct !== undefined
+                    ? `${cmd} starts its command`
+                    : `that word carries a command string naming a command this hook checks, and ${cmd} starts it`;
             return block(
-                `Blocked: \`${cmd} ... ${hidden}\`; ${cmd} starts its command in a folder its options pick, or ` +
+                `Blocked: \`${cmd} ... ${direct ?? carried}\`; ${what} in a folder its options pick, or ` +
                     'as a service in the home folder, without the GIT_CONFIG_* settings env in ' +
                     '.claude/settings.json, so no check here can place what it reads. Run the command directly.'
             );

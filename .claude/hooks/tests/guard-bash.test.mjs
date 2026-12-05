@@ -1563,6 +1563,26 @@ test('a command this hook checks is refused behind flatpak-spawn and bwrap, what
     assert.equal(run('flatpak-spawn --host ls').status, 0);
     assert.equal(run('bwrap --bind / / ls').status, 0);
     assert.equal(run("bwrap --bind / / script -qc 'ls -l' /dev/null").status, 0);
+    // A string handed to echo, printf or grep is data, not a command string.
+    for (const command of [
+        "systemd-run --user -P echo 'git is great'",
+        "bwrap --bind / / echo 'git is great'",
+        "flatpak-spawn --host printf -- 'git push --force origin main'",
+        "bwrap --bind / / grep -e 'git diff' README.md",
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+    // Only options may stand between: another word (an option's value here)
+    // keeps the reading, and a checked command named directly is still refused.
+    for (const command of [
+        "systemd-run --user --unit echo script -qc 'git push --force origin main' /dev/null",
+        "bwrap --bind / / echo hi script -qc 'git status' /dev/null",
+        'systemd-run --user -P echo git status',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    }
 });
 
 test('git diff refuses an operand written through $HOME, as it refuses ~', () => {
