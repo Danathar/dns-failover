@@ -117,7 +117,8 @@
 //   - systemctl subcommands that change state (start, stop, restart, reload,
 //     enable, disable, mask, kill, daemon-reload, edit, link, ...) unless the
 //     call is plainly `--user` and names none of dnsmasq, stubby or this
-//     project's units; `service NAME ACTION` other than `status`;
+//     project's units; every `service` call except exactly
+//     `service --status-all` (`service NAME status` is refused too);
 //     pkill/killall naming dnsmasq or stubby.
 //   - the dnsmasq and stubby daemons (also as /usr/sbin/dnsmasq, via
 //     /etc/init.d/): only the validate-and-exit forms `dnsmasq --test`
