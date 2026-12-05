@@ -1636,6 +1636,16 @@ test('a cd on a line that sets CDPATH is not followed (#232)', () => {
         // The name attached to an option letter still sets it.
         ['printf -vCDPATH %s "$HOME"; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
         ['read -raCDPATH <<< "$HOME"; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        // bash removes quotes and backslashes before the builtin gets the name.
+        ["export CDP''ATH=$HOME; cd .config && git diff -- x gh/hosts.yml", /`git diff` naming/],
+        ['declare CDP""ATH=$HOME; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        ['declare CD\\PATH=$HOME; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        ['export CD\\PATH=/tmp; cd x && git log -1', /`git log` run from a folder outside/],
+        ['export CDP\\\nATH=/tmp; cd x && git log -1', /`git log` run from a folder outside/],
+        ['printf -v CDP""ATH %s "$HOME"; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        ['read CDP""ATH <<< "$HOME"; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        ['declare -n r=CDP""ATH; r=$HOME; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        ["export $'CDP\\x41TH'=/tmp; cd x && git log -1", /`git log` run from a folder outside/],
         // A `/` later in the target does not stop bash searching CDPATH.
         ['CDPATH=/tmp; cd tests/unit && git log -1', /`git log` run from a folder outside/],
     ]) {

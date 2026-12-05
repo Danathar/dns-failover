@@ -2379,6 +2379,18 @@ function untrackedDirectoryChange(words) {
 // carry the name attached (`printf -vCDPATH`, `read -raCDPATH`).
 const SETS_CDPATH = /CDPATH(?![A-Za-z0-9_])/;
 
+/**
+ * True when the line names CDPATH, as written or as bash reads it after quote
+ * removal (`export CDP''ATH=...`, `read CD\PATH`). The line is tried as
+ * written, with every quote mark, backslash and line continuation dropped
+ * (which also reaches quoted command strings), and as the words tokenize()
+ * read, which decode `$'...'`.
+ */
+function namesCdpath(command, segments) {
+    const unquoted = command.replace(/\\\n|["'\\]/g, '');
+    return [command, unquoted, ...segments.map((words) => words.join(' '))].some((text) => SETS_CDPATH.test(text));
+}
+
 // `$'...'` strings whose end is easy to misplace: one holding an escaped quote
 // (`$(printf $'\'') ...`), or `\c` before a quote or backslash (`$'\c\\'`).
 // Read in the wrong place, a command bash runs after the string is taken for
@@ -2494,7 +2506,7 @@ export function checkCommand(command, state = {}) {
     const segments = tokenize(withoutArrayLists(command));
     if (segments.some(untrackedDirectoryChange)) state.cwd = null;
     // Kept on the state, so a substitution on this line inherits it.
-    if (SETS_CDPATH.test(command)) state.cdpath = true;
+    if (namesCdpath(command, segments)) state.cdpath = true;
     const startedInProject = cwdInProject(state);
     for (const expr of arithmeticExpressions(command)) {
         const r = checkArithmetic(expr, `((${expr}`);
