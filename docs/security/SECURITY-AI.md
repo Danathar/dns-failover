@@ -150,8 +150,10 @@ Git commands that could run a program, or read or write a file:
   `chroot`, `nsenter`, `unshare -w` (or `--wd`, `-R`, `--root`) or
   `find -execdir`. From there, or with `git -C` leading outside, `git diff` may
   not name a relative path after `--`, or give two or more operands; pytest and
-  relative container mounts are refused after such a move too. `systemd-run` in
-  front of a command the hook checks is refused whatever its arguments.
+  relative container mounts are refused after such a move too. So are `git log`
+  and `git show` from a shell or wrapper that has left the checkout, unless
+  `git -C` brings git back inside. `systemd-run` in front of a command the hook
+  checks is refused whatever its arguments.
 
 How the hook finds the command to check:
 

@@ -20,7 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CORPUS = ROOT / "tests" / "fixtures" / "gate-refusal-corpus.json"
 PAGE = ROOT / "docs" / "security" / "SECURITY-AI.md"
-HEADING = "### What the Bash guard refuses"
+HEADINGS = ("### What the Bash guard refuses", "### What the Bash guard does not refuse")
 
 # Per refusal class, the words the subsections must carry. Every word listed
 # must appear (any case, line wraps ignored).
@@ -56,10 +56,13 @@ def refusal_classes(corpus):
 
 
 def guard_text(page):
-    """The text from HEADING up to the next `##` heading."""
-    match = re.search(rf"^{re.escape(HEADING)}\n(.*?)(?=^## |\Z)", page, flags=re.MULTILINE | re.DOTALL)
-    assert match, f"SECURITY-AI.md has no {HEADING!r} subsection"
-    return match.group(1)
+    """The text of the HEADINGS subsections, each up to the next `##` or `###` heading."""
+    parts = []
+    for heading in HEADINGS:
+        match = re.search(rf"^{re.escape(heading)}\n(.*?)(?=^###? |\Z)", page, flags=re.MULTILINE | re.DOTALL)
+        assert match, f"SECURITY-AI.md has no {heading!r} subsection"
+        parts.append(match.group(1))
+    return "".join(parts)
 
 
 def undocumented(classes, text, keywords):
@@ -120,5 +123,6 @@ def test_a_class_with_no_declared_keywords_is_named():
 
 
 def test_words_outside_the_guard_subsections_do_not_count():
-    page = f"wrapper\n{HEADING}\nfirst\n### Another\nsecond\n## Next\nsetarch\n"
-    assert guard_text(page) == "first\n### Another\nsecond\n"
+    refuses, allows = HEADINGS
+    page = f"wrapper\n{refuses}\nfirst\n{allows}\nsecond\n### Another\nenv -i\n## Next\nsetarch\n"
+    assert guard_text(page) == "first\nsecond\n"
