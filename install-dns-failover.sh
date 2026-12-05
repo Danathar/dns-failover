@@ -28,7 +28,11 @@ install -m 0644 "$stage/dns-upstream-check.timer" /etc/systemd/system/dns-upstre
 install -m 0644 "$stage/dnsmasq-upstream-failover.conf" /etc/systemd/system/dnsmasq.service.d/upstream-failover.conf
 systemd-analyze verify /etc/systemd/system/stubby-fallback.service /etc/systemd/system/dns-upstream-check.service /etc/systemd/system/dns-upstream-check.timer
 systemctl daemon-reload
-systemctl enable --now stubby-fallback.service
+systemctl enable stubby-fallback.service
+if ! systemctl restart stubby-fallback.service; then
+    echo "Failed to restart the backup Stubby service; check its configuration and service logs." >&2
+    exit 1
+fi
 systemctl start dns-upstream-check.service
 dnsmasq --test --conf-file="$config"
 install -m 0644 "$config" /etc/dnsmasq.conf
