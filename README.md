@@ -125,8 +125,13 @@ Install local failover from this folder:
 sudo sh ./install-dns-failover.sh /absolute/path/to/reviewed-dnsmasq.conf
 ```
 
-This enables the backup Stubby service and local monitoring timer. Two
-configuration backups are kept in `/var/lib/dns-failover-backups/`, outside the
+This enables and restarts the backup Stubby service on every run, briefly
+interrupting the backup resolver, and enables the local monitoring timer. If
+the backup service fails to restart, or is not running 3 seconds later, the
+installer restores the previous `/etc/stubby/fallback.yml` (when there was one,
+saved as `fallback.yml.last-good` in the backup directory below), restarts the
+service and stops before changing dnsmasq.
+Two configuration backups are kept in `/var/lib/dns-failover-backups/`, outside the
 repository: `dnsmasq.conf.before-failover` is the configuration from before the
 first install and is never replaced, and `dnsmasq.conf.last-good` is saved on
 every run and is what the installer restores if the new configuration fails. If
