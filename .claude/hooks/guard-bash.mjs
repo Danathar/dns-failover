@@ -2339,8 +2339,16 @@ const MISREAD_ANSI_C = /\$'(?:[^'\\]|\\[^'c]|\\c[^'\\])*(?:\\'|\\c['\\])/;
  * certainty is removed: a line holding a here-document or a `#`, or a list
  * holding a newline, an operator, a nested `(`, `${` or an unclosed quote,
  * is returned unchanged, which keeps the earlier, stricter reading.
+ *
+ * This is a reading fix kept here for now, against the rule above that reading
+ * fixes land in shell-reader.mjs, because that file is pinned to its canonical
+ * copy in Danathar/akmods. Its scanner partly repeats walkExpanded() and
+ * readAnsiC() there and has no `$'...'` case. Remove it, and read the line
+ * with tokenize() alone, once akmods' tokenize() reads an array assignment's
+ * list as words; until then, a sync of shell-reader.mjs must keep this
+ * function.
  */
-export function withoutArrayLists(command) {
+function withoutArrayLists(command) {
     if (!command.includes('=(') || command.includes('<<') || command.includes('#')) return command;
     // Skip a quoted string, backtick string or `$(...)` starting at i; returns
     // the index after it, i itself if none starts there, or -1 if unclosed.
