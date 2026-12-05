@@ -61,6 +61,11 @@ Before disabling override, the monitor saves the current DNS configuration.
 Other DNS changes cancel pending restoration; a different ControlD profile stops
 API updates until the configured profile is corrected. Pending recovery state
 survives service restarts.
+When automatic recovery is disabled, a healthy check discards pending recovery
+state; enabling it later does not restore an earlier outage. If a disable
+request fails and the API cannot be read afterwards, its outcome is unknown:
+the monitor retains recovery state because the request may have succeeded.
+Stop automation before making manual DNS changes in that situation.
 
 Turning override off affects the entire tailnet. Devices accepting Tailscale DNS
 can use their local network's resolver, whose filtering may differ from ControlD.
