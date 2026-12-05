@@ -2328,6 +2328,84 @@ function untrackedDirectoryChange(words) {
 // reads it: a backslash and the character after it are one unit.
 const MISREAD_ANSI_C = /\$'(?:[^'\\]|\\[^'c]|\\c[^'\\])*(?:\\'|\\c['\\])/;
 
+/**
+ * The command line with the parenthesized list of each array assignment
+ * (`x=(a "$(git log -1)")`, `x+=(...)`, `declare -a x=(...)`) removed, leaving
+ * `x=`. The shared tokenize() reads that `(` as a subshell, so an element
+ * such as `"$(git log -1)"` looks like a command word that might be cd and
+ * leaves the working directory unknown. The elements are words, not
+ * commands; the substitutions in them are still read from the original line
+ * by extractSubstitutions(). Only a list this function can read with
+ * certainty is removed: a line holding a here-document or a `#`, or a list
+ * holding a newline, an operator, a nested `(`, `${` or an unclosed quote,
+ * is returned unchanged, which keeps the earlier, stricter reading.
+ */
+export function withoutArrayLists(command) {
+    if (!command.includes('=(') || command.includes('<<') || command.includes('#')) return command;
+    // Skip a quoted string, backtick string or `$(...)` starting at i; returns
+    // the index after it, i itself if none starts there, or -1 if unclosed.
+    const skip = (i) => {
+        const c = command[i];
+        if (c === '\\') return i + 2 <= command.length ? i + 2 : -1;
+        if (c === "'") {
+            const end = command.indexOf("'", i + 1);
+            return end === -1 ? -1 : end + 1;
+        }
+        if (c === '`' || c === '"') {
+            for (let j = i + 1; j < command.length; j++) {
+                if (command[j] === '\\') j++;
+                else if (c === '"' && command[j] === '$' && command[j + 1] === '(') {
+                    if (command[j + 2] === '(') return -1;
+                    const end = closeParen(command, j + 2);
+                    if (end === undefined) return -1;
+                    j = end - 1; // closeParen() returns the index after the `)`
+                } else if (c === '"' && command[j] === '`') {
+                    const end = skip(j);
+                    if (end === -1) return -1;
+                    j = end - 1;
+                } else if (command[j] === c) return j + 1;
+            }
+            return -1;
+        }
+        if (c === '$' && command[i + 1] === '(') {
+            if (command[i + 2] === '(') return -1;
+            const end = closeParen(command, i + 2);
+            return end === undefined ? -1 : end;
+        }
+        return i;
+    };
+    const assignment = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]'"`$\\]*\])?\+?=\($/;
+    let wordStart = 0;
+    let i = 0;
+    while (i < command.length) {
+        const c = command[i];
+        if (/[\s;&|()<>]/.test(c)) {
+            if (c === '(' && assignment.test(command.slice(wordStart, i + 1))) {
+                // Read the list up to its `)`.
+                let j = i + 1;
+                while (j < command.length && command[j] !== ')') {
+                    if (/[\n;&|(<>]/.test(command[j]) || (command[j] === '$' && command[j + 1] === '{')) return command;
+                    const end = skip(j);
+                    if (end === -1) return command;
+                    j = end === j ? j + 1 : end;
+                }
+                if (j >= command.length) return command;
+                // Drop `(...)`, keeping `NAME=`; the scan goes on after it.
+                command = command.slice(0, i) + command.slice(j + 1);
+                wordStart = i;
+                continue;
+            }
+            i++;
+            wordStart = i;
+            continue;
+        }
+        const end = skip(i);
+        if (end === -1) return command;
+        i = end === i ? i + 1 : end;
+    }
+    return command;
+}
+
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
 export function checkCommand(command, state = {}) {
     if (MISREAD_ANSI_C.test(command)) {
@@ -2340,7 +2418,9 @@ export function checkCommand(command, state = {}) {
     // unknown for the whole command line. Substitutions are checked before the
     // segments around them, so this is decided first, as a fail-closed reading
     // that does not follow execution order.
-    const segments = tokenize(command);
+    // Array lists are words, not commands: segments are read without them,
+    // substitutions and arithmetic from the whole line.
+    const segments = tokenize(withoutArrayLists(command));
     if (segments.some(untrackedDirectoryChange)) state.cwd = null;
     const startedInProject = cwdInProject(state);
     for (const expr of arithmeticExpressions(command)) {

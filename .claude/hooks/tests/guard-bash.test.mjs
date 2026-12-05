@@ -1462,6 +1462,27 @@ test('git log and git show are refused once the shell has left the project (#220
         const r = run(command);
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);
     }
+    // An array assignment's `(` is part of the assignment, not a subshell or
+    // cd: its elements are words, and the substitutions in them still run here.
+    for (const command of [
+        'x=("$(git log -1)")',
+        'x+=("`git log -1`" b)',
+        'declare -a x=("$(git show HEAD)")',
+        'x=([0]="$(git log -1)"); git log -1',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+    for (const command of [
+        'x=("$(git log --output=x -1)")',
+        'x=("$(cd /tmp && git log -1)")',
+        'x=(a); cd /tmp; git log -1',
+        // a list this hook cannot read with certainty keeps the stricter reading
+        'x=(${y} "$(git log -1)")',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    }
     assert.equal(run(`git -C ${PROJECT} log -1`, 'Bash', { cwd: WORK2 }).status, 0);
     assert.equal(run(`cd ${PROJECT} && git log -1`, 'Bash', { cwd: WORK2 }).status, 0);
     // The refusal says what was refused, why, and how to go on.
