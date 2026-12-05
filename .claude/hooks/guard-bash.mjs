@@ -583,7 +583,8 @@ function gitDirectory(chdirs, state) {
 
 /** Whether `git diff` operand `path`, read from folder `dir`, may name something outside the checkout. */
 function leavesProject(path, dir, away) {
-    if (path.startsWith('~')) return true;
+    // `$HOME/x` and `${HOME}/x` are `~/x` once bash has expanded them.
+    if (path.startsWith('~') || /^\$\{?HOME\b/.test(path)) return true;
     // `HEAD..main` is a revision range; only `..` as a whole path part climbs.
     const climbs = isAbsolute(path) || path.split('/').includes('..');
     if (!climbs) return away;
@@ -1728,7 +1729,7 @@ const DAEMON_NAMES = new Set(['dnsmasq', 'stubby', 'tailscaled']);
 // also take every version spelled out, such as python3.11).
 const CHECKED_NAMES = new Set([
     ...PRIVILEGE, 'gh', 'git', 'node', 'nodejs', 'eval', 'source', 'coverage', 'systemctl', 'service', 'dnsmasq', 'stubby',
-    'tailscale', 'tailscaled', 'pkill', 'killall', 'systemd-run', 'flatpak-spawn', 'watch', 'flock', 'find',
+    'tailscale', 'tailscaled', 'pkill', 'killall', 'systemd-run', 'flatpak-spawn', 'bwrap', 'watch', 'flock', 'find',
     ...SHELLS, ...CONTAINER_ENTER, ...CONTAINER_ENGINES, ...NET_CLIENTS,
     'python', 'python3', 'pypy3', 'pytest', 'py.test',
 ]);
@@ -2241,7 +2242,7 @@ function checkSegment(words, state) {
             : null;
     }
     if (NET_CLIENTS.has(cmd)) return checkNetClient(cmd, args);
-    if (cmd === 'systemd-run' || cmd === 'flatpak-spawn') {
+    if (cmd === 'systemd-run' || cmd === 'flatpak-spawn' || cmd === 'bwrap') {
         // They run a command outside this shell's cwd: look through to it.
         const isInteresting = (a) => isProtected(a) || namesCheckedOrDaemon(a);
         const at = args.findIndex(isInteresting);
@@ -2255,23 +2256,22 @@ function checkSegment(words, state) {
         // starts in the home folder (or wherever --working-directory=DIR,
         // -p WorkingDirectory=DIR says) with a clean environment, so the
         // GIT_CONFIG_* settings env does not reach git and --setenv=HOME=DIR
-        // plants a HOME no assignment check reads. Its options are not
-        // modelled, so a command this hook checks is refused behind it
-        // whatever its arguments (`systemd-run --user -P git diff -- .bashrc
-        // .ssh/id_ed25519` prints the key).
-        if (cmd === 'systemd-run') {
-            const built = (a) => {
-                const { braces, names } = builtNames(a);
-                return braces || names.length > 0;
-            };
-            const hidden = args.find((a) => isInteresting(a) || built(a));
-            if (hidden !== undefined) {
-                return block(
-                    `Blocked: \`systemd-run ... ${hidden}\`; systemd-run starts its command as a service, in the home ` +
-                        'folder or a folder its options pick, without the GIT_CONFIG_* settings env in ' +
-                        '.claude/settings.json, so no check here can place what it reads. Run the command directly.'
-                );
-            }
+        // plants a HOME no assignment check reads. flatpak-spawn --directory=DIR
+        // and --env=VAR=VALUE, and bwrap --chdir DIR, do the same. Their options
+        // are not modelled, so a command this hook checks is refused behind
+        // them whatever its arguments (`systemd-run --user -P git diff --
+        // .bashrc .ssh/id_ed25519` prints the key).
+        const built = (a) => {
+            const { braces, names } = builtNames(a);
+            return braces || names.length > 0;
+        };
+        const hidden = args.find((a) => isInteresting(a) || built(a));
+        if (hidden !== undefined) {
+            return block(
+                `Blocked: \`${cmd} ... ${hidden}\`; ${cmd} starts its command in a folder its options pick, or ` +
+                    'as a service in the home folder, without the GIT_CONFIG_* settings env in ' +
+                    '.claude/settings.json, so no check here can place what it reads. Run the command directly.'
+            );
         }
         return null;
     }
