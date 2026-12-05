@@ -184,13 +184,18 @@ STUBS=$WORK/stubs
 mkdir -p "$STUBS" /usr/share/dnsmasq
 cat > "$STUBS/systemctl" <<'STUB'
 #!/bin/sh
-if [ "$1" = restart ] && grep -q e2e-fails-to-start /etc/dnsmasq.conf; then
+echo "$*" >> "$SYSTEMCTL_LOG"
+if [ "$1 $2 $3" = "is-active --quiet stubby-fallback.service" ] && [ -f "$FAIL_BACKUP" ]; then
+    exit 3
+fi
+if [ "$1 $2" = "restart dnsmasq.service" ] && grep -q e2e-fails-to-start /etc/dnsmasq.conf; then
     exit 1
 fi
 STUB
 printf '#!/bin/sh\n' > "$STUBS/systemd-analyze"
 printf '#!/bin/sh\n' > /usr/share/dnsmasq/systemd-helper
 chmod +x "$STUBS/systemctl" "$STUBS/systemd-analyze" /usr/share/dnsmasq/systemd-helper
+export SYSTEMCTL_LOG="$WORK/systemctl.log" FAIL_BACKUP="$WORK/fail-backup"
 printf '# site settings\n' > "$WORK/site.expected"
 printf '# reviewed config\n' > "$WORK/good.conf"
 printf '# newer reviewed config\n' > "$WORK/newer.conf"
@@ -258,8 +263,28 @@ done
 # not the first-install original, which stays as it was.
 rm -rf "$BACKUPS" /etc/dnsmasq.conf
 cp "$WORK/site.expected" /etc/dnsmasq.conf
+: > "$SYSTEMCTL_LOG"
 installer_succeeds "$WORK/good.conf"
 installer_succeeds "$WORK/newer.conf"
+printf 'daemon-reload\nenable stubby-fallback.service\nrestart stubby-fallback.service\nis-active --quiet stubby-fallback.service\nstart dns-upstream-check.service\n' > "$WORK/expected-calls"
+head -n 5 "$SYSTEMCTL_LOG" > "$WORK/first-calls"
+expect_file "$WORK/first-calls" "$WORK/expected-calls"
+[ "$(grep -c '^restart stubby-fallback.service$' "$SYSTEMCTL_LOG")" -eq 2 ] ||
+    fail "backup service was not restarted on both install and re-run"
+touch "$FAIL_BACKUP"
+printf '# previous backup config\n' > "$WORK/fallback.expected"
+cp "$WORK/fallback.expected" /etc/stubby/fallback.yml
+: > "$SYSTEMCTL_LOG"
+if PATH="$STUBS:$PATH" sh "$SRC/install-dns-failover.sh" "$WORK/good.conf" >"$WORK/installer.log" 2>&1; then
+    fail "installer succeeded when the backup service failed to restart"
+fi
+grep -q 'Failed to restart the backup Stubby service' "$WORK/installer.log" || fail "missing backup restart failure message"
+! grep -q '^start dns-upstream-check.service$' "$SYSTEMCTL_LOG" || fail "monitor started after backup restart failure"
+expect_file /etc/dnsmasq.conf "$WORK/newer.conf"
+expect_file /etc/stubby/fallback.yml "$WORK/fallback.expected"
+[ "$(grep -c '^restart stubby-fallback.service$' "$SYSTEMCTL_LOG")" -eq 2 ] ||
+    fail "backup service was not restarted again after restoring its config"
+rm "$FAIL_BACKUP"
 installer_fails
 expect_file /etc/dnsmasq.conf "$WORK/newer.conf"
 expect_file "$ORIGINAL" "$WORK/site.expected"

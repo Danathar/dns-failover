@@ -72,7 +72,7 @@ time. Tailscale setting changes also take time to reach devices.
 | `tailscale-dns-failover/monitor.py` | Checks the Tailscale ControlD profile over HTTPS. Uses the Tailscale API to disable override after repeated failure and optionally restore it after recovery. | Automatically through `tailscale-dns-failover.timer`, 20 seconds after each run finishes. |
 | `tailscale-dns-failover/configure.py` | Prompts for an OAuth client ID and secret, reads Tailscale DNS settings, discovers the ControlD profile, and saves root-only configuration. Refuses to overwrite an existing file. | Manually during credential setup. |
 | `tailscale-dns-failover/install.sh` | Installs the Tailscale monitor and its systemd units. Does not enable its timer. | Manually during installation or an update. |
-| `tailscale-dns-failover/test_monitor.py` | Runs 19 offline regression tests for outage thresholds, recovery timing, API response handling, profile matching, and preservation of other DNS settings. Makes no real API changes. | Collected by `python3 -m pytest` (still runs with `python3 -m unittest -v` inside `tailscale-dns-failover`). Manually during development or before installation. |
+| `tailscale-dns-failover/test_monitor.py` | Runs 24 offline regression tests for outage thresholds, recovery timing, API response handling, profile matching, and preservation of other DNS settings. Makes no real API changes. | Collected by `python3 -m pytest` (still runs with `python3 -m unittest -v` inside `tailscale-dns-failover`). Manually during development or before installation. |
 
 Installed program names are `/usr/local/sbin/dns-upstream-check` and
 `/usr/local/sbin/tailscale-dns-failover`. These are copies of the two monitors,
@@ -125,8 +125,13 @@ Install local failover from this folder:
 sudo sh ./install-dns-failover.sh /absolute/path/to/reviewed-dnsmasq.conf
 ```
 
-This enables the backup Stubby service and local monitoring timer. Two
-configuration backups are kept in `/var/lib/dns-failover-backups/`, outside the
+This enables and restarts the backup Stubby service on every run, briefly
+interrupting the backup resolver, and enables the local monitoring timer. If
+the backup service fails to restart, or is not running 3 seconds later, the
+installer restores the previous `/etc/stubby/fallback.yml` (when there was one,
+saved as `fallback.yml.last-good` in the backup directory below), restarts the
+service and stops before changing dnsmasq.
+Two configuration backups are kept in `/var/lib/dns-failover-backups/`, outside the
 repository: `dnsmasq.conf.before-failover` is the configuration from before the
 first install and is never replaced, and `dnsmasq.conf.last-good` is saved on
 every run and is what the installer restores if the new configuration fails. If
