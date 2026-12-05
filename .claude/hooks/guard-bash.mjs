@@ -111,9 +111,11 @@
 //   - sudo / doas / pkexec / run0 / su / runuser in any position of a wrapper
 //     chain, including behind systemd-run, flatpak-spawn and `find -exec`.
 //   - any command this hook checks (git, python, pytest, node, a shell, ...)
-//     behind systemd-run, whatever its arguments: the service it starts runs
-//     in the home folder or a folder its options pick, without the settings
-//     env (#216).
+//     behind systemd-run, flatpak-spawn or bwrap, whatever their arguments,
+//     and a command string one of their arguments carries that names one
+//     (`script -qc '...'`, `env -S '...'`): the command runs in the home
+//     folder or a folder their options pick, without the settings env (#216).
+//     A string handed to echo, printf or grep there is data and not read.
 //   - systemctl subcommands that change state (start, stop, restart, reload,
 //     enable, disable, mask, kill, daemon-reload, edit, link, ...) unless the
 //     call is plainly `--user` and names none of dnsmasq, stubby or this
@@ -583,7 +585,8 @@ function gitDirectory(chdirs, state) {
 
 /** Whether `git diff` operand `path`, read from folder `dir`, may name something outside the checkout. */
 function leavesProject(path, dir, away) {
-    if (path.startsWith('~')) return true;
+    // `$HOME/x` and `${HOME}/x` are `~/x` once bash has expanded them.
+    if (path.startsWith('~') || /^\$\{?HOME\b/.test(path)) return true;
     // `HEAD..main` is a revision range; only `..` as a whole path part climbs.
     const climbs = isAbsolute(path) || path.split('/').includes('..');
     if (!climbs) return away;
@@ -1728,7 +1731,7 @@ const DAEMON_NAMES = new Set(['dnsmasq', 'stubby', 'tailscaled']);
 // also take every version spelled out, such as python3.11).
 const CHECKED_NAMES = new Set([
     ...PRIVILEGE, 'gh', 'git', 'node', 'nodejs', 'eval', 'source', 'coverage', 'systemctl', 'service', 'dnsmasq', 'stubby',
-    'tailscale', 'tailscaled', 'pkill', 'killall', 'systemd-run', 'flatpak-spawn', 'watch', 'flock', 'find',
+    'tailscale', 'tailscaled', 'pkill', 'killall', 'systemd-run', 'flatpak-spawn', 'bwrap', 'watch', 'flock', 'find',
     ...SHELLS, ...CONTAINER_ENTER, ...CONTAINER_ENGINES, ...NET_CLIENTS,
     'python', 'python3', 'pypy3', 'pytest', 'py.test',
 ]);
@@ -1786,6 +1789,21 @@ export function builtNames(word, commandWord = false) {
 }
 
 /**
+ * Whether a command string names a command this hook checks: a word of it
+ * split on COMMAND_STRING_SEPARATORS, as written or unquoted, or a word as the
+ * shell reads it (`$'\x67it'` decoded, `{git,}` kept whole). `named(word)` says
+ * whether a word names one; `builds(word)` whether the first word of a command,
+ * read as one the shell runs (`* push`), builds one. A `$'...'` string the
+ * reader may misread counts too. Shared by checkUnlistedProgram() and the
+ * systemd-run / flatpak-spawn / bwrap check, so both read a string alike.
+ */
+function stringNamesCommand(text, named, builds) {
+    const names = (t) => t.split(COMMAND_STRING_SEPARATORS).some(named);
+    if (names(text) || names(unquoted(text)) || MISREAD_ANSI_C.test(text)) return true;
+    return tokenize(text).some((seg) => seg.some(named) || (seg.length > 0 && builds(seg[0])));
+}
+
+/**
  * For a segment whose command is a program this hook neither checks nor steps
  * over (`setarch x86_64 git diff ...`, `prlimit ...`, `script -qc '...'`), the
  * refusal for the checked command it would run, or null. Each later word that
@@ -1838,16 +1856,11 @@ function checkUnlistedProgram(w, inlineEnv, state) {
             }
         }
         if (!refusal) {
+            const named = (piece) => Boolean(piece) && (namesCheckedCommand(piece) || builtCommand(piece).length > 0);
+            const builds = (word) => builtCommand(word, true).length > 0;
             for (const text of commandStrings(w[n])) {
                 spend();
-                const named = (piece) => Boolean(piece) && (namesCheckedCommand(piece) || builtCommand(piece).length > 0);
-                const names = (t) => t.split(COMMAND_STRING_SEPARATORS).some(named);
-                // The words as the shell reads them: `$'\x67it'` decoded, `{git,}` kept whole,
-                // and the first word of each command in it as one the shell runs (`* push`).
-                const read = () =>
-                    tokenize(text).some((seg) => seg.some(named) || (seg.length > 0 && builtCommand(seg[0], true).length > 0));
-                // A `$'...'` string the reader may misread is checked (and refused) too.
-                if (!names(text) && !names(unquoted(text)) && !read() && !MISREAD_ANSI_C.test(text)) continue;
+                if (!stringNamesCommand(text, named, builds)) continue;
                 refusal = checkCommand(text, Object.create(state));
                 if (refusal) break;
             }
@@ -2241,7 +2254,7 @@ function checkSegment(words, state) {
             : null;
     }
     if (NET_CLIENTS.has(cmd)) return checkNetClient(cmd, args);
-    if (cmd === 'systemd-run' || cmd === 'flatpak-spawn') {
+    if (cmd === 'systemd-run' || cmd === 'flatpak-spawn' || cmd === 'bwrap') {
         // They run a command outside this shell's cwd: look through to it.
         const isInteresting = (a) => isProtected(a) || namesCheckedOrDaemon(a);
         const at = args.findIndex(isInteresting);
@@ -2255,23 +2268,51 @@ function checkSegment(words, state) {
         // starts in the home folder (or wherever --working-directory=DIR,
         // -p WorkingDirectory=DIR says) with a clean environment, so the
         // GIT_CONFIG_* settings env does not reach git and --setenv=HOME=DIR
-        // plants a HOME no assignment check reads. Its options are not
-        // modelled, so a command this hook checks is refused behind it
-        // whatever its arguments (`systemd-run --user -P git diff -- .bashrc
-        // .ssh/id_ed25519` prints the key).
-        if (cmd === 'systemd-run') {
-            const built = (a) => {
-                const { braces, names } = builtNames(a);
-                return braces || names.length > 0;
-            };
-            const hidden = args.find((a) => isInteresting(a) || built(a));
-            if (hidden !== undefined) {
-                return block(
-                    `Blocked: \`systemd-run ... ${hidden}\`; systemd-run starts its command as a service, in the home ` +
-                        'folder or a folder its options pick, without the GIT_CONFIG_* settings env in ' +
-                        '.claude/settings.json, so no check here can place what it reads. Run the command directly.'
-                );
+        // plants a HOME no assignment check reads. flatpak-spawn --directory=DIR
+        // and --env=VAR=VALUE, and bwrap --chdir DIR, do the same. Their options
+        // are not modelled, so a command this hook checks is refused behind
+        // them whatever its arguments (`systemd-run --user -P git diff --
+        // .bashrc .ssh/id_ed25519` prints the key).
+        const built = (a) => {
+            const { braces, names } = builtNames(a);
+            return braces || names.length > 0;
+        };
+        // A command string an argument carries (`script -qc 'git push'`,
+        // `env -S 'git diff -- x .env'`) runs there too: refuse it when it
+        // names a checked or protected command, or is refused on its own.
+        // A string handed to a program that only prints or matches its
+        // arguments (`echo 'git is great'`, `printf -- '...'`) is data, so a
+        // word is not read as one when such a program comes right before it,
+        // with only options between. Any other word between, such as an
+        // option's value (`--unit echo script -qc '...'`), keeps the reading.
+        const named = (piece) => Boolean(piece) && (isInteresting(piece) || built(piece));
+        const builds = (word) => builtNames(word, true).names.length > 0;
+        const data = (at) => {
+            let i = at - 1;
+            while (i >= 0 && args[i].startsWith('-')) i--;
+            return i >= 0 && ARGUMENT_ONLY_PROGRAMS.has(args[i]);
+        };
+        const carries = (a, at) => {
+            if (data(at)) return false;
+            for (const text of commandStrings(a)) {
+                spend();
+                if (stringNamesCommand(text, named, builds)) return true;
+                if (checkCommand(text, Object.create(state))) return true;
             }
+            return false;
+        };
+        const direct = args.find((a) => isInteresting(a) || built(a));
+        const carried = direct === undefined ? args.find((a, at) => carries(a, at)) : undefined;
+        if (direct !== undefined || carried !== undefined) {
+            const what =
+                direct !== undefined
+                    ? `${cmd} starts its command`
+                    : `that word carries a command string naming a command this hook checks, and ${cmd} starts it`;
+            return block(
+                `Blocked: \`${cmd} ... ${direct ?? carried}\`; ${what} in a folder its options pick, or ` +
+                    'as a service in the home folder, without the GIT_CONFIG_* settings env in ' +
+                    '.claude/settings.json, so no check here can place what it reads. Run the command directly.'
+            );
         }
         return null;
     }
@@ -2328,6 +2369,92 @@ function untrackedDirectoryChange(words) {
 // reads it: a backslash and the character after it are one unit.
 const MISREAD_ANSI_C = /\$'(?:[^'\\]|\\[^'c]|\\c[^'\\])*(?:\\'|\\c['\\])/;
 
+/**
+ * The command line with the parenthesized list of each array assignment
+ * (`x=(a "$(git log -1)")`, `x+=(...)`, `declare -a x=(...)`) removed, leaving
+ * `x=`. The shared tokenize() reads that `(` as a subshell, so an element
+ * such as `"$(git log -1)"` looks like a command word that might be cd and
+ * leaves the working directory unknown. The elements are words, not
+ * commands; the substitutions in them are still read from the original line
+ * by extractSubstitutions(). Only a list this function can read with
+ * certainty is removed: a line holding a here-document or a `#`, or a list
+ * holding a newline, an operator, a nested `(`, `${` or an unclosed quote,
+ * is returned unchanged, which keeps the earlier, stricter reading.
+ *
+ * This is a reading fix kept here for now, against the rule above that reading
+ * fixes land in shell-reader.mjs, because that file is pinned to its canonical
+ * copy in Danathar/akmods. Its scanner partly repeats walkExpanded() and
+ * readAnsiC() there and has no `$'...'` case. Remove it, and read the line
+ * with tokenize() alone, once akmods' tokenize() reads an array assignment's
+ * list as words; until then, a sync of shell-reader.mjs must keep this
+ * function.
+ */
+function withoutArrayLists(command) {
+    if (!command.includes('=(') || command.includes('<<') || command.includes('#')) return command;
+    // Skip a quoted string, backtick string or `$(...)` starting at i; returns
+    // the index after it, i itself if none starts there, or -1 if unclosed.
+    const skip = (i) => {
+        const c = command[i];
+        if (c === '\\') return i + 2 <= command.length ? i + 2 : -1;
+        if (c === "'") {
+            const end = command.indexOf("'", i + 1);
+            return end === -1 ? -1 : end + 1;
+        }
+        if (c === '`' || c === '"') {
+            for (let j = i + 1; j < command.length; j++) {
+                if (command[j] === '\\') j++;
+                else if (c === '"' && command[j] === '$' && command[j + 1] === '(') {
+                    if (command[j + 2] === '(') return -1;
+                    const end = closeParen(command, j + 2);
+                    if (end === undefined) return -1;
+                    j = end - 1; // closeParen() returns the index after the `)`
+                } else if (c === '"' && command[j] === '`') {
+                    const end = skip(j);
+                    if (end === -1) return -1;
+                    j = end - 1;
+                } else if (command[j] === c) return j + 1;
+            }
+            return -1;
+        }
+        if (c === '$' && command[i + 1] === '(') {
+            if (command[i + 2] === '(') return -1;
+            const end = closeParen(command, i + 2);
+            return end === undefined ? -1 : end;
+        }
+        return i;
+    };
+    const assignment = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]'"`$\\]*\])?\+?=\($/;
+    let wordStart = 0;
+    let i = 0;
+    while (i < command.length) {
+        const c = command[i];
+        if (/[\s;&|()<>]/.test(c)) {
+            if (c === '(' && assignment.test(command.slice(wordStart, i + 1))) {
+                // Read the list up to its `)`.
+                let j = i + 1;
+                while (j < command.length && command[j] !== ')') {
+                    if (/[\n;&|(<>]/.test(command[j]) || (command[j] === '$' && command[j + 1] === '{')) return command;
+                    const end = skip(j);
+                    if (end === -1) return command;
+                    j = end === j ? j + 1 : end;
+                }
+                if (j >= command.length) return command;
+                // Drop `(...)`, keeping `NAME=`; the scan goes on after it.
+                command = command.slice(0, i) + command.slice(j + 1);
+                wordStart = i;
+                continue;
+            }
+            i++;
+            wordStart = i;
+            continue;
+        }
+        const end = skip(i);
+        if (end === -1) return command;
+        i = end === i ? i + 1 : end;
+    }
+    return command;
+}
+
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
 export function checkCommand(command, state = {}) {
     if (MISREAD_ANSI_C.test(command)) {
@@ -2340,7 +2467,9 @@ export function checkCommand(command, state = {}) {
     // unknown for the whole command line. Substitutions are checked before the
     // segments around them, so this is decided first, as a fail-closed reading
     // that does not follow execution order.
-    const segments = tokenize(command);
+    // Array lists are words, not commands: segments are read without them,
+    // substitutions and arithmetic from the whole line.
+    const segments = tokenize(withoutArrayLists(command));
     if (segments.some(untrackedDirectoryChange)) state.cwd = null;
     const startedInProject = cwdInProject(state);
     for (const expr of arithmeticExpressions(command)) {
