@@ -1633,6 +1633,8 @@ test('a cd on a line that sets CDPATH is not followed (#232)', () => {
         ['declare CDPATH=/tmp; pushd x && git log -1', /`git log` run from a folder outside/],
         ['readonly CDPATH=/tmp; cd x && git log -1', /`git log` run from a folder outside/],
         ['CDPATH=/tmp; x="$(cd x && git log -1)"', /`git log` run from a folder outside/],
+        // A `/` later in the target does not stop bash searching CDPATH.
+        ['CDPATH=/tmp; cd tests/unit && git log -1', /`git log` run from a folder outside/],
     ]) {
         const r = run(command);
         assert.equal(r.status, 2, `${command}: ${r.stderr}`);
@@ -1641,6 +1643,9 @@ test('a cd on a line that sets CDPATH is not followed (#232)', () => {
     // bash does not search CDPATH for a target that starts with `./` or `/`.
     assert.equal(run('CDPATH=/tmp; cd ./tests && git log -1').status, 0);
     assert.equal(run(`CDPATH=/tmp; cd ${PROJECT}/tests && git log -1`).status, 0);
+    // Nor for a bare `.` or `..`.
+    assert.equal(run('CDPATH=/tmp; cd . && git log -1').status, 0);
+    assert.equal(run('CDPATH=/tmp; cd ./tests && cd .. && git log -1').status, 0);
     // Without CDPATH a cd into the checkout is followed as before.
     assert.equal(run('cd tests && git log -1').status, 0);
 });
