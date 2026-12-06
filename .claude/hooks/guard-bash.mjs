@@ -55,6 +55,10 @@
 //     plain files with no flag at all. After a folder change out of the
 //     checkout (cd, pushd, `git -C`, `env -C`, a wrapper) a relative path is
 //     outside it too: every path after `--`, and two or more operands.
+//   - `git log` and `git show` from a shell or wrapper that has left the
+//     checkout (cd, pushd, `env -C`, a session directory outside it), also
+//     inside a substitution, unless `git -C` brings git back inside: they
+//     read the repository and configuration of the folder they run in.
 //   - an assignment to HOME, XDG_CONFIG_HOME or PATH (or `NAME+=`): in front
 //     of any command, through `env NAME=value`, as a statement of its own,
 //     or as an operand of export/declare/typeset/local/readonly. The first
@@ -107,13 +111,16 @@
 //   - sudo / doas / pkexec / run0 / su / runuser in any position of a wrapper
 //     chain, including behind systemd-run, flatpak-spawn and `find -exec`.
 //   - any command this hook checks (git, python, pytest, node, a shell, ...)
-//     behind systemd-run, whatever its arguments: the service it starts runs
-//     in the home folder or a folder its options pick, without the settings
-//     env (#216).
+//     behind systemd-run, flatpak-spawn or bwrap, whatever their arguments,
+//     and a command string one of their arguments carries that names one
+//     (`script -qc '...'`, `env -S '...'`): the command runs in the home
+//     folder or a folder their options pick, without the settings env (#216).
+//     A string handed to echo, printf or grep there is data and not read.
 //   - systemctl subcommands that change state (start, stop, restart, reload,
 //     enable, disable, mask, kill, daemon-reload, edit, link, ...) unless the
 //     call is plainly `--user` and names none of dnsmasq, stubby or this
-//     project's units; `service NAME ACTION` other than `status`;
+//     project's units; every `service` call except exactly
+//     `service --status-all` (`service NAME status` is refused too);
 //     pkill/killall naming dnsmasq or stubby.
 //   - the dnsmasq and stubby daemons (also as /usr/sbin/dnsmasq, via
 //     /etc/init.d/): only the validate-and-exit forms `dnsmasq --test`
@@ -149,7 +156,8 @@
 // (`/usr/bin/g?t`) can build into a checked one counts as that command. A
 // `$'...'` string holding `\'`, or `\c` before a quote or backslash, is
 // refused (see MISREAD_ANSI_C). A plain `cd DIR` inside the project is followed; any other directory change
-// (`eval cd DIR`, `{cd,} DIR`, `$X DIR`, popd, a cd out of the project) leaves
+// (`eval cd DIR`, `{cd,} DIR`, `$X DIR`, popd, a cd out of the project, a
+// relative cd on a line that mentions CDPATH, see MENTIONS_CDPATH) leaves
 // the working directory unknown for the rest of the command line, so the
 // checks that need it (pytest operands, `git diff` paths, relative container
 // mounts) refuse.
@@ -578,7 +586,8 @@ function gitDirectory(chdirs, state) {
 
 /** Whether `git diff` operand `path`, read from folder `dir`, may name something outside the checkout. */
 function leavesProject(path, dir, away) {
-    if (path.startsWith('~')) return true;
+    // `$HOME/x` and `${HOME}/x` are `~/x` once bash has expanded them.
+    if (path.startsWith('~') || /^\$\{?HOME\b/.test(path)) return true;
     // `HEAD..main` is a revision range; only `..` as a whole path part climbs.
     const climbs = isAbsolute(path) || path.split('/').includes('..');
     if (!climbs) return away;
@@ -722,7 +731,28 @@ function checkGit(args, inlineEnv = {}, exported = {}, state = {}) {
     if (sub === 'remote') return checkGitRemote(rest);
     if (sub === 'config') return checkGitConfig(rest);
     if (sub === 'diff') return checkGitDiff(rest, chdirs, state);
+    if (sub === 'log' || sub === 'show') return checkGitHistory(sub, chdirs, state);
     return null;
+}
+
+/**
+ * `git log` and `git show` are pre-approved and read the repository of the
+ * folder they run in, with its configuration, which can name a program to run.
+ * So a shell or wrapper that has left the checkout (`cd /tmp && git log -p`,
+ * also inside a substitution) may not run them there, unless `git -C` brings
+ * git back inside. A `git -C` from a shell that is still inside is not judged
+ * here.
+ */
+function checkGitHistory(sub, chdirs, state) {
+    if (cwdInProject(state)) return null;
+    const dir = gitDirectory(chdirs, state);
+    if (dir !== null && pathInProject(dir)) return null;
+    return block(
+        `Blocked: \`git ${sub}\` run from a folder outside the checkout, or one this hook cannot place inside it ` +
+            '(a cd, pushd or wrapper on this line, or a cd from an earlier call); git reads that folder\'s repository ' +
+            'and configuration, which can make it run a program. Change back to the checkout by its full path as a ' +
+            'call of its own, then run git.'
+    );
 }
 
 /** Writes to push-redirecting config keys (`git config remote.origin.url ...`). */
@@ -1686,11 +1716,37 @@ function checkFindExec(args, state) {
     return null;
 }
 
+// bash looks a relative `cd DIR` or `pushd DIR` up in each folder of $CDPATH
+// before the current one (#232): `CDPATH=$HOME; cd .config` lands in
+// ~/.config. A command line that mentions the name in any way (an assignment,
+// an array, export, declare, readonly, read, printf -v, a nameref) may set it,
+// so any mention counts.
+const MENTIONS_CDPATH = /CDPATH/;
+
+// Whether a command line may name CDPATH. Three readings, as the shell has
+// several ways to spell the name: the raw text once backslash-newline pairs,
+// quotes, backslashes and `$` are removed (`CDP''ATH`, `CDP\<newline>ATH`); the
+// tokenised words, which hold ANSI-C escapes decoded (`$'\x43DPATH'`); and each
+// brace form of those words (`C{D,}PATH`). A word with too many brace forms to
+// list fails closed, as naming CDPATH.
+function mentionsCdpath(command, segments) {
+    if (MENTIONS_CDPATH.test(command.replace(/\\\n/g, '').replace(/[$"'\\]/g, ''))) return true;
+    return segments.some((words) =>
+        words.some((w) => (braceForms(w) ?? ['CDPATH']).some((f) => MENTIONS_CDPATH.test(f)))
+    );
+}
+
+// The targets bash never looks up in $CDPATH: an absolute path, `.`, `..`,
+// and paths starting with `./` or `../`.
+const CDPATH_EXEMPT_TARGET = /^(?:\/|\.\.?(?:\/|$))/;
+
 /** Where `cd DIR` leaves the shell: DIR if it is plainly inside the project, else null (unknown). */
 function cdTarget(args, state) {
     const target = args.find((a) => !a.startsWith('-'));
     const base = cwdOf(state);
     if (target === undefined || target === '-' || base === null || EXPANDING_PATH.test(target)) return null;
+    // With CDPATH set on this line the folder depends on its value.
+    if (state.cdpath && !CDPATH_EXEMPT_TARGET.test(target)) return null;
     const dir = resolve(base, target);
     return pathInProject(dir) ? dir : null;
 }
@@ -1702,7 +1758,7 @@ const DAEMON_NAMES = new Set(['dnsmasq', 'stubby', 'tailscaled']);
 // also take every version spelled out, such as python3.11).
 const CHECKED_NAMES = new Set([
     ...PRIVILEGE, 'gh', 'git', 'node', 'nodejs', 'eval', 'source', 'coverage', 'systemctl', 'service', 'dnsmasq', 'stubby',
-    'tailscale', 'tailscaled', 'pkill', 'killall', 'systemd-run', 'flatpak-spawn', 'watch', 'flock', 'find',
+    'tailscale', 'tailscaled', 'pkill', 'killall', 'systemd-run', 'flatpak-spawn', 'bwrap', 'watch', 'flock', 'find',
     ...SHELLS, ...CONTAINER_ENTER, ...CONTAINER_ENGINES, ...NET_CLIENTS,
     'python', 'python3', 'pypy3', 'pytest', 'py.test',
 ]);
@@ -1760,6 +1816,21 @@ export function builtNames(word, commandWord = false) {
 }
 
 /**
+ * Whether a command string names a command this hook checks: a word of it
+ * split on COMMAND_STRING_SEPARATORS, as written or unquoted, or a word as the
+ * shell reads it (`$'\x67it'` decoded, `{git,}` kept whole). `named(word)` says
+ * whether a word names one; `builds(word)` whether the first word of a command,
+ * read as one the shell runs (`* push`), builds one. A `$'...'` string the
+ * reader may misread counts too. Shared by checkUnlistedProgram() and the
+ * systemd-run / flatpak-spawn / bwrap check, so both read a string alike.
+ */
+function stringNamesCommand(text, named, builds) {
+    const names = (t) => t.split(COMMAND_STRING_SEPARATORS).some(named);
+    if (names(text) || names(unquoted(text)) || MISREAD_ANSI_C.test(text)) return true;
+    return tokenize(text).some((seg) => seg.some(named) || (seg.length > 0 && builds(seg[0])));
+}
+
+/**
  * For a segment whose command is a program this hook neither checks nor steps
  * over (`setarch x86_64 git diff ...`, `prlimit ...`, `script -qc '...'`), the
  * refusal for the checked command it would run, or null. Each later word that
@@ -1812,16 +1883,11 @@ function checkUnlistedProgram(w, inlineEnv, state) {
             }
         }
         if (!refusal) {
+            const named = (piece) => Boolean(piece) && (namesCheckedCommand(piece) || builtCommand(piece).length > 0);
+            const builds = (word) => builtCommand(word, true).length > 0;
             for (const text of commandStrings(w[n])) {
                 spend();
-                const named = (piece) => Boolean(piece) && (namesCheckedCommand(piece) || builtCommand(piece).length > 0);
-                const names = (t) => t.split(COMMAND_STRING_SEPARATORS).some(named);
-                // The words as the shell reads them: `$'\x67it'` decoded, `{git,}` kept whole,
-                // and the first word of each command in it as one the shell runs (`* push`).
-                const read = () =>
-                    tokenize(text).some((seg) => seg.some(named) || (seg.length > 0 && builtCommand(seg[0], true).length > 0));
-                // A `$'...'` string the reader may misread is checked (and refused) too.
-                if (!names(text) && !names(unquoted(text)) && !read() && !MISREAD_ANSI_C.test(text)) continue;
+                if (!stringNamesCommand(text, named, builds)) continue;
                 refusal = checkCommand(text, Object.create(state));
                 if (refusal) break;
             }
@@ -2215,7 +2281,7 @@ function checkSegment(words, state) {
             : null;
     }
     if (NET_CLIENTS.has(cmd)) return checkNetClient(cmd, args);
-    if (cmd === 'systemd-run' || cmd === 'flatpak-spawn') {
+    if (cmd === 'systemd-run' || cmd === 'flatpak-spawn' || cmd === 'bwrap') {
         // They run a command outside this shell's cwd: look through to it.
         const isInteresting = (a) => isProtected(a) || namesCheckedOrDaemon(a);
         const at = args.findIndex(isInteresting);
@@ -2229,23 +2295,51 @@ function checkSegment(words, state) {
         // starts in the home folder (or wherever --working-directory=DIR,
         // -p WorkingDirectory=DIR says) with a clean environment, so the
         // GIT_CONFIG_* settings env does not reach git and --setenv=HOME=DIR
-        // plants a HOME no assignment check reads. Its options are not
-        // modelled, so a command this hook checks is refused behind it
-        // whatever its arguments (`systemd-run --user -P git diff -- .bashrc
-        // .ssh/id_ed25519` prints the key).
-        if (cmd === 'systemd-run') {
-            const built = (a) => {
-                const { braces, names } = builtNames(a);
-                return braces || names.length > 0;
-            };
-            const hidden = args.find((a) => isInteresting(a) || built(a));
-            if (hidden !== undefined) {
-                return block(
-                    `Blocked: \`systemd-run ... ${hidden}\`; systemd-run starts its command as a service, in the home ` +
-                        'folder or a folder its options pick, without the GIT_CONFIG_* settings env in ' +
-                        '.claude/settings.json, so no check here can place what it reads. Run the command directly.'
-                );
+        // plants a HOME no assignment check reads. flatpak-spawn --directory=DIR
+        // and --env=VAR=VALUE, and bwrap --chdir DIR, do the same. Their options
+        // are not modelled, so a command this hook checks is refused behind
+        // them whatever its arguments (`systemd-run --user -P git diff --
+        // .bashrc .ssh/id_ed25519` prints the key).
+        const built = (a) => {
+            const { braces, names } = builtNames(a);
+            return braces || names.length > 0;
+        };
+        // A command string an argument carries (`script -qc 'git push'`,
+        // `env -S 'git diff -- x .env'`) runs there too: refuse it when it
+        // names a checked or protected command, or is refused on its own.
+        // A string handed to a program that only prints or matches its
+        // arguments (`echo 'git is great'`, `printf -- '...'`) is data, so a
+        // word is not read as one when such a program comes right before it,
+        // with only options between. Any other word between, such as an
+        // option's value (`--unit echo script -qc '...'`), keeps the reading.
+        const named = (piece) => Boolean(piece) && (isInteresting(piece) || built(piece));
+        const builds = (word) => builtNames(word, true).names.length > 0;
+        const data = (at) => {
+            let i = at - 1;
+            while (i >= 0 && args[i].startsWith('-')) i--;
+            return i >= 0 && ARGUMENT_ONLY_PROGRAMS.has(args[i]);
+        };
+        const carries = (a, at) => {
+            if (data(at)) return false;
+            for (const text of commandStrings(a)) {
+                spend();
+                if (stringNamesCommand(text, named, builds)) return true;
+                if (checkCommand(text, Object.create(state))) return true;
             }
+            return false;
+        };
+        const direct = args.find((a) => isInteresting(a) || built(a));
+        const carried = direct === undefined ? args.find((a, at) => carries(a, at)) : undefined;
+        if (direct !== undefined || carried !== undefined) {
+            const what =
+                direct !== undefined
+                    ? `${cmd} starts its command`
+                    : `that word carries a command string naming a command this hook checks, and ${cmd} starts it`;
+            return block(
+                `Blocked: \`${cmd} ... ${direct ?? carried}\`; ${what} in a folder its options pick, or ` +
+                    'as a service in the home folder, without the GIT_CONFIG_* settings env in ' +
+                    '.claude/settings.json, so no check here can place what it reads. Run the command directly.'
+            );
         }
         return null;
     }
@@ -2316,6 +2410,8 @@ export function checkCommand(command, state = {}) {
     // that does not follow execution order.
     const segments = tokenize(command);
     if (segments.some(untrackedDirectoryChange)) state.cwd = null;
+    // Kept on the state, so a substitution or eval string on this line inherits it.
+    if (mentionsCdpath(command, segments)) state.cdpath = true;
     const startedInProject = cwdInProject(state);
     for (const expr of arithmeticExpressions(command)) {
         const r = checkArithmetic(expr, `((${expr}`);

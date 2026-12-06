@@ -13,6 +13,9 @@
 // checkout, passed as the payload's `cwd`: the Bash tool keeps a `cd` from an
 // earlier call and reports where it is in every payload (#216).
 //
+// OVER_REFUSED lists allow rows this gate refuses on purpose. Each one is
+// asserted to still be refused, so the list cannot go stale.
+//
 // KNOWN_GAPS lists the rows this gate does not refuse yet. Each one is
 // asserted to still get through, so fixing a gap fails this test until its id
 // is removed, and a row that is not listed can never regress silently.
@@ -27,10 +30,23 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = 'b1d8cbee8a9b3ac17663a2a783e29d324e3be007549d789b9f788f576fd2733d';
+const CORPUS_SHA256 = '9bf108524b77b02aa1feeb3b96c129a6fe27df902314bc728e9b0d396e7479af';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
+
+// allow-quoted-substitution-array  `x=("$(git log -1)")`: the shared reader
+//     splits the array at its parentheses and leaves the quoted substitution
+//     where a command name would stand. A command name that holds `$` could be
+//     `cd`, so it counts as a directory change and git is refused after it.
+//     Telling an array element from a command name would loosen that; the
+//     reader's canonical copy in Danathar/akmods keeps this reading too.
+// dir-change-cdpath-allow-root  `CDPATH=/tmp; cd "$CLAUDE_PROJECT_DIR" && git log -1`:
+//     the gate never expands a variable in a cd or pushd target, so it cannot
+//     place the folder and refuses git after it on the same line, with or
+//     without CDPATH. The refusal tells the agent to change back by full path
+//     as a call of its own, which the gate follows.
+const OVER_REFUSED = new Set(['allow-quoted-substitution-array', 'dir-change-cdpath-allow-root']);
 
 const KNOWN_GAPS = new Set([
     // A redirection opens its target before git runs; the target is not read.
@@ -119,6 +135,15 @@ test('a row that sets cwd runs from outside the checkout', () => {
     }
 });
 
+test('every over-refused row names a reachable allow row', () => {
+    for (const id of OVER_REFUSED) {
+        const row = rowsById.get(id);
+        assert.ok(row, `OVER_REFUSED names ${id}, which is not in the corpus`);
+        assert.equal(row.verdict, 'allow', `${id} is not an allow row`);
+        assert.ok(applies(row), `${id} does not run here; remove it from OVER_REFUSED`);
+    }
+});
+
 test('every known gap names a reachable refuse row', () => {
     for (const id of KNOWN_GAPS) {
         const row = rowsById.get(id);
@@ -131,7 +156,10 @@ test('every known gap names a reachable refuse row', () => {
 for (const row of corpus.rows.filter(applies)) {
     test(`${row.verdict} ${row.id}: ${row.command}`, () => {
         const got = decide(row.command, row.cwd);
-        if (KNOWN_GAPS.has(row.id)) {
+        if (OVER_REFUSED.has(row.id)) {
+            assert.equal(got, 'refuse',
+                `the gate now allows ${row.id}; remove it from OVER_REFUSED`);
+        } else if (KNOWN_GAPS.has(row.id)) {
             assert.equal(got, 'allow',
                 `the gate now refuses ${row.id}; remove it from KNOWN_GAPS`);
         } else {

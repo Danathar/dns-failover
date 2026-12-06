@@ -21,14 +21,33 @@ if [ ! -e "$original" ] && [ ! -L "$original" ]; then
 fi
 cp -a --remove-destination /etc/dnsmasq.conf "$backup"
 install -m 0755 "$stage/dns-upstream-check.py" /usr/local/sbin/dns-upstream-check
-install -m 0644 "$stage/stubby-fallback.yml" /etc/stubby/fallback.yml
+# Saved only if present: a first install has no backup config to go back to.
+fallback=/etc/stubby/fallback.yml
+previous_fallback=
+if [ -e "$fallback" ] || [ -L "$fallback" ]; then
+    previous_fallback=/var/lib/dns-failover-backups/fallback.yml.last-good
+    cp -a --remove-destination "$fallback" "$previous_fallback"
+fi
+install -m 0644 "$stage/stubby-fallback.yml" "$fallback"
 install -m 0644 "$stage/stubby-fallback.service" /etc/systemd/system/stubby-fallback.service
 install -m 0644 "$stage/dns-upstream-check.service" /etc/systemd/system/dns-upstream-check.service
 install -m 0644 "$stage/dns-upstream-check.timer" /etc/systemd/system/dns-upstream-check.timer
 install -m 0644 "$stage/dnsmasq-upstream-failover.conf" /etc/systemd/system/dnsmasq.service.d/upstream-failover.conf
 systemd-analyze verify /etc/systemd/system/stubby-fallback.service /etc/systemd/system/dns-upstream-check.service /etc/systemd/system/dns-upstream-check.timer
 systemctl daemon-reload
-systemctl enable --now stubby-fallback.service
+systemctl enable stubby-fallback.service
+# The unit is Type=simple: restart succeeds once Stubby is forked, before it has
+# read its config. Wait past one Restart= cycle, then check that it is running.
+if ! systemctl restart stubby-fallback.service ||
+    ! { sleep 3; systemctl is-active --quiet stubby-fallback.service; }; then
+    echo "Failed to restart the backup Stubby service; check its configuration and service logs." >&2
+    if [ -n "$previous_fallback" ]; then
+        echo "Restoring the backup Stubby config from the start of this run: $previous_fallback" >&2
+        cp -a --remove-destination "$previous_fallback" "$fallback"
+        systemctl restart stubby-fallback.service
+    fi
+    exit 1
+fi
 systemctl start dns-upstream-check.service
 dnsmasq --test --conf-file="$config"
 install -m 0644 "$config" /etc/dnsmasq.conf

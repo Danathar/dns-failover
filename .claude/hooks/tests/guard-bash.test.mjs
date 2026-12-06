@@ -1423,27 +1423,100 @@ test('git diff from a session directory outside the project is refused (#216)', 
     assert.equal(run('git diff -- README.md', 'Bash', { cwd: PROJECT }).status, 0);
 });
 
-test('a command this hook checks is refused behind systemd-run, whatever its arguments (#216)', () => {
-    // The look-through refuses these first, as a diff read from a folder the
-    // hook cannot place.
+test('git log and git show are refused once the shell has left the project (#220)', () => {
+    const refusal = /`git (log|show)` run from a folder outside the checkout/;
     for (const command of [
-        'systemd-run --user -P git diff -- .bashrc .ssh/id_ed25519',
-        'systemd-run --user -P --working-directory=/tmp git diff -- x .env',
-        'systemd-run --user -P -p WorkingDirectory=/tmp git diff -- x .env',
+        'x="$(cd /tmp && git log -p -1)"',
+        'x="`cd /tmp && git log -p -1`"',
+        'echo "$(cd /tmp && git show)"',
+        'cd /tmp && git log -p -1',
+        'pushd /tmp; git show HEAD',
+        'popd; git log -1',
+        "cd /tmp && sh -c 'git log -1'",
+        'env -C /tmp git log -p -1',
+        'find /tmp -maxdepth 0 -execdir git log -1 \\;',
+        'cd /tmp && git -C sub log -1',
+        // these two passed before: neither brings git back into the project
+        'cd /etc && git -C "" log -1',
+        'env -C /etc -S "git log -1"',
     ]) {
         const r = run(command);
         assert.equal(r.status, 2, `${command}: ${r.stderr}`);
-        assert.match(r.stderr, /`git diff` naming/, command);
+        assert.match(r.stderr, refusal, command);
+    }
+    // The Bash tool keeps a cd from an earlier call.
+    for (const command of ['git log -p -1', 'git show HEAD']) {
+        const r = run(command, 'Bash', { cwd: WORK2 });
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, refusal, command);
+    }
+    for (const command of [
+        'echo "$(git log -1)"',
+        'x="$(git log -1)"',
+        'x="$(cd tests && git log -1)"',
+        `cd /tmp && git -C ${PROJECT} log -1`,
+        // a `git -C` from a shell still inside the project is not judged by this rule
+        'git -C ../wt log -1',
+        'git -C ../wt show HEAD',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+    // The shared reader reads an array assignment's `(` as a subshell, so a
+    // substitution in the list stands where a command name would, could be
+    // cd, and git after it is refused. This is stricter than bash on purpose,
+    // the same reading as akmods' gate (corpus row
+    // allow-quoted-substitution-array, listed there as over-refused).
+    for (const command of [
+        'x=("$(git log -1)")',
+        'x+=("`git log -1`" b)',
+        'declare -a x=("$(git show HEAD)")',
+        'x=([0]="$(git log -1)"); git log -1',
+        'x=("$(git log --output=x -1)")',
+        'x=("$(cd /tmp && git log -1)")',
+        'x=(a); cd /tmp; git log -1',
+        'x=(${y} "$(git log -1)")',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    }
+    assert.equal(run(`git -C ${PROJECT} log -1`, 'Bash', { cwd: WORK2 }).status, 0);
+    assert.equal(run(`cd ${PROJECT} && git log -1`, 'Bash', { cwd: WORK2 }).status, 0);
+    // The refusal says what was refused, why, and how to go on.
+    const message =
+        'Blocked: `git log` run from a folder outside the checkout, or one this hook cannot place inside it ' +
+        "(a cd, pushd or wrapper on this line, or a cd from an earlier call); git reads that folder's repository " +
+        'and configuration, which can make it run a program. Change back to the checkout by its full path as a ' +
+        'call of its own, then run git.';
+    const { stderr } = run('cd /tmp && git log -p -1');
+    assert.ok(stderr.includes(message), stderr);
+});
+
+test('a command this hook checks is refused behind systemd-run, whatever its arguments (#216)', () => {
+    // The look-through refuses these first, as a diff or a history read from a
+    // folder the hook cannot place.
+    for (const [command, first] of [
+        ['systemd-run --user -P git diff -- .bashrc .ssh/id_ed25519', /`git diff` naming/],
+        ['systemd-run --user -P --working-directory=/tmp git diff -- x .env', /`git diff` naming/],
+        ['systemd-run --user -P -p WorkingDirectory=/tmp git diff -- x .env', /`git diff` naming/],
+        ['systemd-run --user -P -d git log -1', /`git log` run from a folder outside/],
+        ["systemd-run --user -P sh -c 'git log -1'", /`git log` run from a folder outside/],
+        ['nice /usr/bin/systemd-run --user -P git log -1', /`git log` run from a folder outside/],
+        ['setarch x86_64 systemd-run --user -P git log -1', /`git log` run from a folder outside/],
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, first, command);
     }
     for (const command of [
         'systemd-run --user -P --setenv=HOME=/tmp git diff',
-        'systemd-run --user -P -d git log -1',
+        'systemd-run --user -P -d git status',
         'systemd-run --user -P /usr/bin/git status',
-        "systemd-run --user -P sh -c 'git log -1'",
+        "systemd-run --user -P sh -c 'git status'",
         // a name the shell builds into a checked one
         'systemd-run --user -P g?t log -1',
-        'nice /usr/bin/systemd-run --user -P git log -1',
-        'setarch x86_64 systemd-run --user -P git log -1',
+        'nice /usr/bin/systemd-run --user -P git status',
+        'setarch x86_64 systemd-run --user -P git status',
     ]) {
         const r = run(command);
         assert.equal(r.status, 2, `${command}: ${r.stderr}`);
@@ -1453,6 +1526,140 @@ test('a command this hook checks is refused behind systemd-run, whatever its arg
     assert.equal(run('systemd-run --user -P {git,} log -1').status, 2);
     // A command this hook does not check still runs behind it.
     assert.equal(run('systemd-run --user -P ls').status, 0);
+});
+
+test('a command this hook checks is refused behind flatpak-spawn and bwrap, whatever its arguments', () => {
+    for (const command of [
+        'flatpak-spawn --host --directory=/tmp git diff -- x .env',
+        'flatpak-spawn --host --env=GIT_EXTERNAL_DIFF=/tmp/x git diff',
+        'flatpak-spawn --host --env=HOME=/tmp git log -1',
+        'flatpak-spawn --host --clear-env git log -1',
+        'flatpak-spawn --host env -C /tmp git diff -- x .env',
+        'bwrap --bind / / --chdir /tmp git diff -- x .env',
+        'bwrap --dev-bind / / --chdir=/tmp git diff -- x .env',
+        'bwrap --bind / / --chdir /tmp git log -1',
+        'bwrap --bind / / git status',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    }
+    // A command string an argument carries is read too.
+    for (const command of [
+        "bwrap --bind / / script -qc 'git diff --no-index /dev/null .env' /dev/null",
+        "bwrap --bind / / --chdir /tmp env -S 'git diff -- x .env'",
+        "bwrap --bind / / script -qc 'git push --force origin main' /dev/null",
+        "bwrap --bind / / script -qc 'tailscale up' /dev/null",
+        "flatpak-spawn --host script -qc 'git push --force origin main' /dev/null",
+        "systemd-run --user -P script -qc 'tailscale up' /dev/null",
+        "bwrap --bind / / script -qc './install-dns-failover.sh' /dev/null",
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    }
+    // A command this hook does not check still runs behind them.
+    assert.equal(run('flatpak-spawn --host ls').status, 0);
+    assert.equal(run('bwrap --bind / / ls').status, 0);
+    assert.equal(run("bwrap --bind / / script -qc 'ls -l' /dev/null").status, 0);
+    // A string handed to echo, printf or grep is data, not a command string.
+    for (const command of [
+        "systemd-run --user -P echo 'git is great'",
+        "bwrap --bind / / echo 'git is great'",
+        "flatpak-spawn --host printf -- 'git push --force origin main'",
+        "bwrap --bind / / grep -e 'git diff' README.md",
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+    // Only options may stand between: another word (an option's value here)
+    // keeps the reading, and a checked command named directly is still refused.
+    for (const command of [
+        "systemd-run --user --unit echo script -qc 'git push --force origin main' /dev/null",
+        "bwrap --bind / / echo hi script -qc 'git status' /dev/null",
+        'systemd-run --user -P echo git status',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    }
+});
+
+test('git diff refuses an operand written through $HOME, as it refuses ~', () => {
+    for (const command of [
+        'git diff -- "$HOME/.bashrc" README.md',
+        'git diff ${HOME}/.bashrc README.md',
+        'git diff -- $HOME/.bashrc README.md',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, /outside the checkout/, command);
+    }
+});
+
+test('a relative cd on a line that sets CDPATH leaves the folder unknown (#232)', () => {
+    // bash looks a relative cd target up in $CDPATH first, so these land in
+    // /tmp or the home folder, not inside the checkout.
+    for (const [command, refusal] of [
+        ['CDPATH=/tmp; cd x && git log -1', /`git log` run from a folder outside/],
+        // an array assignment, whose `(` the shared reader may read another way
+        ['CDPATH=(/tmp); cd tests && git diff -- x README.md', null],
+        ['CDPATH=$HOME; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        ['export CDPATH=/tmp; cd tests && git log -1', /`git log` run from a folder outside/],
+        ['export C{D,}PATH=$HOME; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        ['export {CD,X}PATH=$HOME; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        // more brace forms than the reader lists (over 32): fails closed as CDPATH
+        ['export {C,X}DPATH=$HOME{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        ['export {C,}DPATH=/tmp; cd tests && git log -1', /`git log` run from a folder outside/],
+        ['declare CDPATH=/tmp; pushd tests; git log -1', /`git log` run from a folder outside/],
+        ['readonly CDPATH=/tmp; cd tests && git log -1', /`git log` run from a folder outside/],
+        ['printf -v CDPATH %s /tmp; cd tests && git log -1', /`git log` run from a folder outside/],
+        ["export CDP''ATH=$HOME; cd .config && git diff -- x gh/hosts.yml", /`git diff` naming/],
+        // the name spelled with ANSI-C escapes or a backslash-newline
+        ["export $'\\103DPATH'=$HOME; cd .config && git diff -- x gh/hosts.yml", /`git diff` naming/],
+        ["declare $'\\103DPATH'=$HOME; cd .config && git diff -- x gh/hosts.yml", /`git diff` naming/],
+        ["printf -v $'\\103DPATH' %s $HOME; cd .config && git diff -- x gh/hosts.yml", /`git diff` naming/],
+        ["export $'\\x43DPATH=/tmp'; cd tests && git log -1", /`git log` run from a folder outside/],
+        ["export $'CDP\\101TH'=$HOME; cd .config && git diff -- x gh/hosts.yml", /`git diff` naming/],
+        ['export CDP\\\nATH=$HOME; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        ['echo "$(CDPATH=/tmp; cd tests && git log -1)"', /`git log` run from a folder outside/],
+        // a slash inside the target does not exempt it: only a leading `/`,
+        // `./` or `../` does, so `tests/sub` is still looked up in CDPATH
+        ['CDPATH=/tmp; cd tests/sub && git log -1', /`git log` run from a folder outside/],
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        if (refusal) assert.match(r.stderr, refusal, command);
+    }
+    // bash does not search CDPATH for an absolute target or one starting with
+    // `./` or `../`, and a line without CDPATH is followed as before.
+    for (const command of [
+        'CDPATH=/tmp; cd ./tests && git log -1',
+        // a bare `.` is never looked up in CDPATH either
+        'CDPATH=/tmp; cd . && git log -1',
+        `CDPATH=/tmp; cd ${PROJECT}/tests && git log -1`,
+        'cd tests && git log -1',
+        'cd tests && git diff -- x README.md',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+});
+
+test('a cd target written with a variable is not followed, even the project root (#239)', () => {
+    // Over-refused on purpose: the hook never expands a variable in a cd
+    // target, so git after `cd "$CLAUDE_PROJECT_DIR"` on the same line is
+    // refused (corpus allow row dir-change-cdpath-allow-root). The refusal
+    // asks for the full path as a call of its own.
+    for (const command of [
+        'CDPATH=/tmp; cd "$CLAUDE_PROJECT_DIR" && git log -1',
+        'cd "$CLAUDE_PROJECT_DIR" && git log -1',
+        'cd "${CLAUDE_PROJECT_DIR}" && git diff -- x README.md',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, /folder this hook cannot place inside it|one this hook cannot place inside it/, command);
+    }
+    // the same move spelled as the full path is followed
+    const r = run(`CDPATH=/tmp; cd ${PROJECT} && git log -1`);
+    assert.equal(r.status, 0, r.stderr);
 });
 
 test('every refusal carries the repository guidance', () => {
@@ -1831,11 +2038,9 @@ const diffAllowed = [
     'cd tests && git diff -- a b',
     'cd tests && git diff -- ../README.md',
     'git -C tests diff -- ../README.md',
-    'cd /etc && git -C "" log -1',
     'cd /etc && git diff --stat HEAD',
     'cd /etc && git diff HEAD@{1}',
     'git -C ../wt diff --stat',
-    'env -C /etc -S "git log -1"',
 ];
 
 for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed]) {
