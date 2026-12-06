@@ -2400,10 +2400,13 @@ export function checkCommand(command, state = {}) {
     if (segments.some(untrackedDirectoryChange)) state.cwd = null;
     // Kept on the state, so a substitution or eval string on this line inherits it.
     // Backslash-newline pairs vanish first (`CDP\<newline>ATH`). The tokenized
-    // words are tested too, as they hold ANSI-C escapes decoded (`$'\x43DPATH'`).
+    // words are tested too, as they hold ANSI-C escapes decoded (`$'\x43DPATH'`),
+    // and each brace form of them (`export C{D,}PATH=x`); an unreadable brace fails closed.
     if (
         MENTIONS_CDPATH.test(command.replace(/\\\n/g, '').replace(/[$"'\\]/g, '')) ||
-        segments.some((words) => words.some((w) => MENTIONS_CDPATH.test(w)))
+        segments.some((words) =>
+            words.some((w) => (braceForms(w) ?? ['CDPATH']).some((f) => MENTIONS_CDPATH.test(f)))
+        )
     ) {
         state.cdpath = true;
     }
