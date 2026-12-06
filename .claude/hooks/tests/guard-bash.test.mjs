@@ -1650,6 +1650,10 @@ test('a cd on a line that sets CDPATH is not followed (#232)', () => {
         ["printf -v $'CDP\\x41TH' tmp; cd tests && git log -1", /`git log` run from a folder outside/],
         // `eval` runs its string in this shell, and the quotes inside it are removed there.
         [`eval "export CDP''ATH=/tmp"; cd tests && git log -1`, /`git log` run from a folder outside/],
+        // A `$'...'` inside the string is decoded there too, at any depth.
+        [`eval "export $'CDP\\x41TH'=/tmp"; cd tests && git log -1`, /`git log` run from a folder outside/],
+        [`command eval -- "export $'CDP\\x41TH'=/tmp"; cd tests && git log -1`, /`git log` run from a folder outside/],
+        [`eval eval '"export $'"'"'CDP\\x41TH'"'"'=/tmp"'; cd tests && git log -1`, /`git log` run from a folder outside/],
         // A `/` later in the target does not stop bash searching CDPATH.
         ['CDPATH=/tmp; cd tests/unit && git log -1', /`git log` run from a folder outside/],
     ]) {

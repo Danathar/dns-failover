@@ -2384,11 +2384,22 @@ const SETS_CDPATH = /CDPATH(?![A-Za-z0-9_])/;
  * removal (`export CDP''ATH=...`, `read CD\PATH`). The line is tried as
  * written, with every quote mark, backslash and line continuation dropped
  * (which also reaches quoted command strings), and as the words tokenize()
- * read, which decode `$'...'`.
+ * read, which decode `$'...'`. The string `eval` runs is read into words again,
+ * at any depth, so a `$'...'` inside it is decoded too (`eval "export $'...'"`):
+ * what it sets stays set for the rest of the line.
  */
 function namesCdpath(command, segments) {
     const unquoted = command.replace(/\\\n|["'\\]/g, '');
-    return [command, unquoted, ...segments.map((words) => words.join(' '))].some((text) => SETS_CDPATH.test(text));
+    if (SETS_CDPATH.test(command) || SETS_CDPATH.test(unquoted)) return true;
+    const pending = [...segments];
+    while (pending.length) {
+        spend();
+        const words = pending.pop();
+        if (SETS_CDPATH.test(words.join(' '))) return true;
+        const at = words.indexOf('eval');
+        if (at !== -1) pending.push(...tokenize(words.slice(at + 1).join(' ')));
+    }
+    return false;
 }
 
 // `$'...'` strings whose end is easy to misplace: one holding an escaped quote
