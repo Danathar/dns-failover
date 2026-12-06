@@ -2399,7 +2399,14 @@ export function checkCommand(command, state = {}) {
     const segments = tokenize(command);
     if (segments.some(untrackedDirectoryChange)) state.cwd = null;
     // Kept on the state, so a substitution or eval string on this line inherits it.
-    if (MENTIONS_CDPATH.test(command.replace(/[$"'\\]/g, ''))) state.cdpath = true;
+    // Backslash-newline pairs vanish first (`CDP\<newline>ATH`). The tokenized
+    // words are tested too, as they hold ANSI-C escapes decoded (`$'\x43DPATH'`).
+    if (
+        MENTIONS_CDPATH.test(command.replace(/\\\n/g, '').replace(/[$"'\\]/g, '')) ||
+        segments.some((words) => words.some((w) => MENTIONS_CDPATH.test(w)))
+    ) {
+        state.cdpath = true;
+    }
     const startedInProject = cwdInProject(state);
     for (const expr of arithmeticExpressions(command)) {
         const r = checkArithmetic(expr, `((${expr}`);

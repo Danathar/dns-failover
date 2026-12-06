@@ -1607,6 +1607,13 @@ test('a relative cd on a line that sets CDPATH leaves the folder unknown (#232)'
         ['readonly CDPATH=/tmp; cd tests && git log -1', /`git log` run from a folder outside/],
         ['printf -v CDPATH %s /tmp; cd tests && git log -1', /`git log` run from a folder outside/],
         ["export CDP''ATH=$HOME; cd .config && git diff -- x gh/hosts.yml", /`git diff` naming/],
+        // the name spelled with ANSI-C escapes or a backslash-newline
+        ["export $'\\103DPATH'=$HOME; cd .config && git diff -- x gh/hosts.yml", /`git diff` naming/],
+        ["declare $'\\103DPATH'=$HOME; cd .config && git diff -- x gh/hosts.yml", /`git diff` naming/],
+        ["printf -v $'\\103DPATH' %s $HOME; cd .config && git diff -- x gh/hosts.yml", /`git diff` naming/],
+        ["export $'\\x43DPATH=/tmp'; cd tests && git log -1", /`git log` run from a folder outside/],
+        ["export $'CDP\\101TH'=$HOME; cd .config && git diff -- x gh/hosts.yml", /`git diff` naming/],
+        ['export CDP\\\nATH=$HOME; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
         ['echo "$(CDPATH=/tmp; cd tests && git log -1)"', /`git log` run from a folder outside/],
         // a slash inside the target does not exempt it: only a leading `/`,
         // `./` or `../` does, so `tests/sub` is still looked up in CDPATH
