@@ -2261,6 +2261,6 @@ test('a protected script the look-through lets pass is still refused behind syst
 test('the systemd-run refusal says why it cannot place the command (#217)', () => {
     const r = run('systemd-run --user -P /usr/bin/git status');
     assert.equal(r.status, 2, r.stderr);
-    assert.match(r.stderr, /in the home folder or a folder its options pick, without the GIT_CONFIG_\* settings env in \.claude\/settings\.json, so no check here/);
-    assert.match(r.stderr, /can place what it reads\. Run the command directly\./);
+    assert.match(r.stderr, /systemd-run starts its command in a folder its options pick, or as a service in the home folder, without the GIT_CONFIG_\* settings env in \.claude\/settings\.json/);
+    assert.match(r.stderr, /so no check here can place what it reads\. Run the command directly\./);
 });
