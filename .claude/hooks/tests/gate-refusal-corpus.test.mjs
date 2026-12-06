@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '2d58479cda288644c1c1cf2052356316c986bafbd3ce6fb909c00c0fd1bb1be5';
+const CORPUS_SHA256 = '9bf108524b77b02aa1feeb3b96c129a6fe27df902314bc728e9b0d396e7479af';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
@@ -41,7 +41,12 @@ const corpus = JSON.parse(raw.toString('utf8'));
 //     `cd`, so it counts as a directory change and git is refused after it.
 //     Telling an array element from a command name would loosen that; the
 //     reader's canonical copy in Danathar/akmods keeps this reading too.
-const OVER_REFUSED = new Set(['allow-quoted-substitution-array']);
+// dir-change-cdpath-allow-root  `CDPATH=/tmp; cd "$CLAUDE_PROJECT_DIR" && git log -1`:
+//     the gate never expands a variable in a cd or pushd target, so it cannot
+//     place the folder and refuses git after it on the same line, with or
+//     without CDPATH. The refusal tells the agent to change back by full path
+//     as a call of its own, which the gate follows.
+const OVER_REFUSED = new Set(['allow-quoted-substitution-array', 'dir-change-cdpath-allow-root']);
 
 const KNOWN_GAPS = new Set([
     // A redirection opens its target before git runs; the target is not read.

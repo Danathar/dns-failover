@@ -149,7 +149,10 @@ Git commands that could run a program, or read or write a file:
   inside, after `popd`, after a relative `cd` or `pushd` on a line that
   mentions `CDPATH` (bash looks such a folder up there first, so
   `CDPATH=$HOME; cd .config` lands in the home folder; `./`, `../` and
-  absolute targets are still followed), and for a command run through
+  absolute targets are still followed), after a `cd` or `pushd` whose target
+  holds a variable, even `cd "$CLAUDE_PROJECT_DIR"` (the shared corpus allows
+  that one; this hook refuses it on purpose and asks for the full path as a
+  call of its own), and for a command run through
   `env -C`, `env --chdir`, `chroot`, `nsenter`, `unshare -w` (or `--wd`, `-R`,
   `--root`) or `find -execdir`. From there, or with `git -C` leading outside,
   `git diff` may not name a relative path after `--`, or give two or more
@@ -217,7 +220,8 @@ permits nothing: `AGENTS.md` and this policy still apply.
 `skopeo` or `gh` commands above. `KNOWN_GAPS` in
 `.claude/hooks/tests/gate-refusal-corpus.test.mjs` lists the rows of the shared
 refusal corpus (`tests/fixtures/gate-refusal-corpus.json`) that run here and
-still get through. `tests/unit/test_gate_refusal_docs.py` fails when a class of
+still get through, and `OVER_REFUSED` the allow rows it refuses on purpose.
+`tests/unit/test_gate_refusal_docs.py` fails when a class of
 refusal rows in that corpus is not mentioned in these two subsections.
 
 ## 3. The installer
