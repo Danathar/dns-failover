@@ -1646,6 +1646,10 @@ test('a cd on a line that sets CDPATH is not followed (#232)', () => {
         ['read CDP""ATH <<< "$HOME"; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
         ['declare -n r=CDP""ATH; r=$HOME; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
         ["export $'CDP\\x41TH'=/tmp; cd x && git log -1", /`git log` run from a folder outside/],
+        // A decoded name stays a word of its own when more words follow it.
+        ["printf -v $'CDP\\x41TH' tmp; cd tests && git log -1", /`git log` run from a folder outside/],
+        // `eval` runs its string in this shell, and the quotes inside it are removed there.
+        [`eval "export CDP''ATH=/tmp"; cd tests && git log -1`, /`git log` run from a folder outside/],
         // A `/` later in the target does not stop bash searching CDPATH.
         ['CDPATH=/tmp; cd tests/unit && git log -1', /`git log` run from a folder outside/],
     ]) {
