@@ -1608,6 +1608,9 @@ test('a relative cd on a line that sets CDPATH leaves the folder unknown (#232)'
         ['printf -v CDPATH %s /tmp; cd tests && git log -1', /`git log` run from a folder outside/],
         ["export CDP''ATH=$HOME; cd .config && git diff -- x gh/hosts.yml", /`git diff` naming/],
         ['echo "$(CDPATH=/tmp; cd tests && git log -1)"', /`git log` run from a folder outside/],
+        // a slash inside the target does not exempt it: only a leading `/`,
+        // `./` or `../` does, so `tests/sub` is still looked up in CDPATH
+        ['CDPATH=/tmp; cd tests/sub && git log -1', /`git log` run from a folder outside/],
     ]) {
         const r = run(command);
         assert.equal(r.status, 2, `${command}: ${r.stderr}`);
@@ -1617,6 +1620,8 @@ test('a relative cd on a line that sets CDPATH leaves the folder unknown (#232)'
     // `./` or `../`, and a line without CDPATH is followed as before.
     for (const command of [
         'CDPATH=/tmp; cd ./tests && git log -1',
+        // a bare `.` is never looked up in CDPATH either
+        'CDPATH=/tmp; cd . && git log -1',
         `CDPATH=/tmp; cd ${PROJECT}/tests && git log -1`,
         'cd tests && git log -1',
         'cd tests && git diff -- x README.md',
