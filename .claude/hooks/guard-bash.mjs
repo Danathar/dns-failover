@@ -156,7 +156,8 @@
 // (`/usr/bin/g?t`) can build into a checked one counts as that command. A
 // `$'...'` string holding `\'`, or `\c` before a quote or backslash, is
 // refused (see MISREAD_ANSI_C). A plain `cd DIR` inside the project is followed; any other directory change
-// (`eval cd DIR`, `{cd,} DIR`, `$X DIR`, popd, a cd out of the project) leaves
+// (`eval cd DIR`, `{cd,} DIR`, `$X DIR`, popd, a cd out of the project, a
+// relative cd on a line that mentions CDPATH, see MENTIONS_CDPATH) leaves
 // the working directory unknown for the rest of the command line, so the
 // checks that need it (pytest operands, `git diff` paths, relative container
 // mounts) refuse.
@@ -1715,11 +1716,25 @@ function checkFindExec(args, state) {
     return null;
 }
 
+// bash looks a relative `cd DIR` or `pushd DIR` up in each folder of $CDPATH
+// before the current one (#232): `CDPATH=$HOME; cd .config` lands in
+// ~/.config. A command line that mentions the name in any way (an assignment,
+// an array, export, declare, readonly, read, printf -v, a nameref) may set it,
+// so any mention counts. Matched once quotes, backslashes and `$` are removed,
+// as the shell removes them before a builtin sees the name.
+const MENTIONS_CDPATH = /CDPATH/;
+
+// The targets bash never looks up in $CDPATH: an absolute path, `.`, `..`,
+// and paths starting with `./` or `../`.
+const CDPATH_EXEMPT_TARGET = /^(?:\/|\.\.?(?:\/|$))/;
+
 /** Where `cd DIR` leaves the shell: DIR if it is plainly inside the project, else null (unknown). */
 function cdTarget(args, state) {
     const target = args.find((a) => !a.startsWith('-'));
     const base = cwdOf(state);
     if (target === undefined || target === '-' || base === null || EXPANDING_PATH.test(target)) return null;
+    // With CDPATH set on this line the folder depends on its value.
+    if (state.cdpath && !CDPATH_EXEMPT_TARGET.test(target)) return null;
     const dir = resolve(base, target);
     return pathInProject(dir) ? dir : null;
 }
@@ -2383,6 +2398,8 @@ export function checkCommand(command, state = {}) {
     // that does not follow execution order.
     const segments = tokenize(command);
     if (segments.some(untrackedDirectoryChange)) state.cwd = null;
+    // Kept on the state, so a substitution or eval string on this line inherits it.
+    if (MENTIONS_CDPATH.test(command.replace(/[$"'\\]/g, ''))) state.cdpath = true;
     const startedInProject = cwdInProject(state);
     for (const expr of arithmeticExpressions(command)) {
         const r = checkArithmetic(expr, `((${expr}`);

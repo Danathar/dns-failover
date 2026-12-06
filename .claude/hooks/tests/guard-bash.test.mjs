@@ -1594,6 +1594,38 @@ test('git diff refuses an operand written through $HOME, as it refuses ~', () =>
     }
 });
 
+test('a relative cd on a line that sets CDPATH leaves the folder unknown (#232)', () => {
+    // bash looks a relative cd target up in $CDPATH first, so these land in
+    // /tmp or the home folder, not inside the checkout.
+    for (const [command, refusal] of [
+        ['CDPATH=/tmp; cd x && git log -1', /`git log` run from a folder outside/],
+        // an array assignment, whose `(` the shared reader may read another way
+        ['CDPATH=(/tmp); cd tests && git diff -- x README.md', null],
+        ['CDPATH=$HOME; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        ['export CDPATH=/tmp; cd tests && git log -1', /`git log` run from a folder outside/],
+        ['declare CDPATH=/tmp; pushd tests; git log -1', /`git log` run from a folder outside/],
+        ['readonly CDPATH=/tmp; cd tests && git log -1', /`git log` run from a folder outside/],
+        ['printf -v CDPATH %s /tmp; cd tests && git log -1', /`git log` run from a folder outside/],
+        ["export CDP''ATH=$HOME; cd .config && git diff -- x gh/hosts.yml", /`git diff` naming/],
+        ['echo "$(CDPATH=/tmp; cd tests && git log -1)"', /`git log` run from a folder outside/],
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        if (refusal) assert.match(r.stderr, refusal, command);
+    }
+    // bash does not search CDPATH for an absolute target or one starting with
+    // `./` or `../`, and a line without CDPATH is followed as before.
+    for (const command of [
+        'CDPATH=/tmp; cd ./tests && git log -1',
+        `CDPATH=/tmp; cd ${PROJECT}/tests && git log -1`,
+        'cd tests && git log -1',
+        'cd tests && git diff -- x README.md',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+});
+
 test('every refusal carries the repository guidance', () => {
     const r = run('python3 monitor.py --dry-run');
     assert.equal(r.status, 2);

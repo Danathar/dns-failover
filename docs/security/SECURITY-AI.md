@@ -146,7 +146,11 @@ Git commands that could run a program, or read or write a file:
 - **Directory change:** the hook follows `cd` and `pushd` from the folder the
   session is in, including one an earlier call moved to. The folder counts as
   outside the checkout or unknown after a `cd` or `pushd` it cannot place
-  inside, after `popd`, and for a command run through `env -C`, `env --chdir`,
+  inside, after `popd`, after a relative `cd` or `pushd` on a line that
+  mentions `CDPATH` (bash looks such a folder up there first, so
+  `CDPATH=$HOME; cd .config` lands in the home folder; `./`, `../` and
+  absolute targets are still followed), and for a command run through
+  `env -C`, `env --chdir`,
   `chroot`, `nsenter`, `unshare -w` (or `--wd`, `-R`, `--root`) or
   `find -execdir`. From there, or with `git -C` leading outside, `git diff` may
   not name a relative path after `--`, or give two or more operands; pytest and
@@ -206,7 +210,8 @@ permits nothing: `AGENTS.md` and this policy still apply.
 - One of the host rule's scripts named directly behind a program the hook has no
   rule for (`setarch x86_64 ./tailscale-dns-failover/monitor.py`).
 - Many commands run from outside the checkout, such as `git status` after a
-  `cd` out of it. The secret-file rule covers `git diff` operands only, not
+  `cd` out of it. A `CDPATH` set outside the command line, such as in a shell
+  profile, is not seen. The secret-file rule covers `git diff` operands only, not
   other ways to print a file.
 
 `.claude/settings.json` pre-approves none of the `git branch`, `git blame`,
