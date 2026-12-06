@@ -1642,6 +1642,51 @@ test('git diff refuses a path built from a command substitution (#231)', () => {
     }
 });
 
+test('git diff reads a backtick substitution with an escape inside it as one whole, so a `/` in it is not a path (#231)', () => {
+    // Inside double quotes the word keeps its backticks. A backslash and the
+    // character after it, a space or not, stay inside the substitution, so
+    // the `/` of `origin/main` is not a `/` beside it.
+    for (const command of [
+        'git diff "`git merge-base HEAD origin/ma\\in`" -- monitor.py',
+        'git diff "`git merge-base HEAD\\ origin/main`" -- monitor.py',
+        'git diff "`git merge-base HEAD origin/main\\ `" -- monitor.py',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+    // A `/` outside the substitution is still a path beside it.
+    for (const command of [
+        'git diff "`git merge-base HEAD origin/ma\\in`/../x" -- monitor.py',
+        'git diff "`git merge-base HEAD\\ origin/main`/../x" -- monitor.py',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, /outside the checkout/, command);
+    }
+});
+
+test('reading the substitutions of a git diff operand stops at the budget (#231)', () => {
+    // Once the clock is past the deadline inside outsideSubstitutions(), the
+    // loop over the word's `$(` must give up through spend(). The clock is
+    // faked so that only a read made from that function sees the time pass.
+    const code =
+        `import { main } from ${JSON.stringify(HOOK)};\n` +
+        'const now = Date.now;\n' +
+        "Date.now = () => (new Error().stack.includes('outsideSubstitutions') ? now() + 1e9 : now());\n" +
+        'main(undefined, 60000);';
+    const command = 'git diff $(git merge-base HEAD origin/main) monitor.py';
+    const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command } });
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+        input,
+        encoding: 'utf8',
+        timeout: 20000,
+        cwd: PROJECT,
+        env: { ...process.env, CLAUDE_PROJECT_DIR: PROJECT },
+    });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /could not finish checking the command within/);
+});
+
 test('a command string behind flatpak-spawn or systemd-run is checked (#231)', () => {
     for (const command of [
         "flatpak-spawn --host env -S 'git diff --no-index /dev/null .env'",
