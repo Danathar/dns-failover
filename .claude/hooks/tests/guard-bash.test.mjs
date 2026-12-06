@@ -1654,6 +1654,9 @@ test('a cd on a line that sets CDPATH is not followed (#232)', () => {
         [`eval "export $'CDP\\x41TH'=/tmp"; cd tests && git log -1`, /`git log` run from a folder outside/],
         [`command eval -- "export $'CDP\\x41TH'=/tmp"; cd tests && git log -1`, /`git log` run from a folder outside/],
         [`eval eval '"export $'"'"'CDP\\x41TH'"'"'=/tmp"'; cd tests && git log -1`, /`git log` run from a folder outside/],
+        // `trap` keeps its string as one word with the inner quotes still in it,
+        // so only the reading with every quote mark dropped finds the name.
+        [`trap "export CD''PATH=/tmp" DEBUG; cd tests && git log -1`, /`git log` run from a folder outside/],
         // A `/` later in the target does not stop bash searching CDPATH.
         ['CDPATH=/tmp; cd tests/unit && git log -1', /`git log` run from a folder outside/],
     ]) {
@@ -2103,6 +2106,19 @@ test('a command still being read past the budget is refused, not left to the hoo
     const command = `true -${'a'.repeat(20000)}cgit log`;
     const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command } });
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { input, encoding: 'utf8' });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /could not finish checking the command within/);
+});
+
+test('reading a long chain of eval words for CDPATH stops at the budget (#232)', () => {
+    // namesCdpath() reads the words after each `eval` again, which grows with
+    // the square of the chain: it must give up there, not finish the chain first.
+    // The chain follows `true` so that nothing before namesCdpath() walks it.
+    const code = `import { main } from ${JSON.stringify(HOOK)}; main(undefined, 1);`;
+    const command = `true ${'eval '.repeat(100000)}x`;
+    const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command } });
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { input, encoding: 'utf8', timeout: 20000 });
+    assert.equal(r.signal, null, 'hook timed out: the eval chain was read past the budget');
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /could not finish checking the command within/);
 });
