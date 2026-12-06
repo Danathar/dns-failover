@@ -1462,22 +1462,19 @@ test('git log and git show are refused once the shell has left the project (#220
         const r = run(command);
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);
     }
-    // An array assignment's `(` is part of the assignment, not a subshell or
-    // cd: its elements are words, and the substitutions in them still run here.
+    // The shared reader reads an array assignment's `(` as a subshell, so a
+    // substitution in the list stands where a command name would, could be
+    // cd, and git after it is refused. This is stricter than bash on purpose,
+    // the same reading as akmods' gate (corpus row
+    // allow-quoted-substitution-array, listed there as over-refused).
     for (const command of [
         'x=("$(git log -1)")',
         'x+=("`git log -1`" b)',
         'declare -a x=("$(git show HEAD)")',
         'x=([0]="$(git log -1)"); git log -1',
-    ]) {
-        const r = run(command);
-        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
-    }
-    for (const command of [
         'x=("$(git log --output=x -1)")',
         'x=("$(cd /tmp && git log -1)")',
         'x=(a); cd /tmp; git log -1',
-        // a list this hook cannot read with certainty keeps the stricter reading
         'x=(${y} "$(git log -1)")',
     ]) {
         const r = run(command);
