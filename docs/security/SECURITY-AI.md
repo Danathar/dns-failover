@@ -114,7 +114,9 @@ Git commands that could run a program, or read or write a file:
 - **Plain-file read:** `git diff` can print any path as a plain file, with no
   option at all. Refused: `--no-index`; an operand outside the checkout, written
   absolute, with `..`, starting with `~`, `$HOME` or `${HOME}`, or built from
-  any other variable such as `$PWD/../x`; and an operand naming a file that
+  any other variable such as `$PWD/../x`; an operand holding a `$(...)` or
+  backtick substitution that stands after `--` or has a `/` outside the
+  substitution, such as `$(pwd)/../x`; and an operand naming a file that
   can hold secrets (`.env`, `.env.*`, `.netrc`, `*.pem`, `*.key` and SSH private
   keys such as `id_ed25519`).
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
@@ -197,7 +199,8 @@ permits nothing: `AGENTS.md` and this policy still apply.
 
 - Deliberate disguise: a command name or path held in a variable or produced by
   a substitution (a `git diff` operand built from a variable is refused; one
-  produced by a substitution is not), or a script written to disk and then run.
+  that is a substitution before `--`, with no `/` outside it, as in
+  `git diff $(pwd) README.md`, is not), or a script written to disk and then run.
 - `CDPATH` set outside the command line, for example in a shell profile, or
   through a name built by a variable, substitution or brace expansion: the
   hook follows a relative `cd` as though it were unset.

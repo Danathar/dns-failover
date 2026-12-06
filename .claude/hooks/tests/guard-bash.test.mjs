@@ -1610,8 +1610,36 @@ test('git diff refuses an operand built from any other variable, which can name 
         assert.equal(r.status, 2, `${command}: ${r.stderr}`);
         assert.match(r.stderr, /outside the checkout/, command);
     }
-    // A command substitution is still read as a revision.
-    assert.equal(run('git diff $(git merge-base HEAD origin/main) monitor.py').status, 0);
+});
+
+test('git diff refuses a path built from a command substitution (#231)', () => {
+    for (const command of [
+        'git diff -- "$(pwd)/../x" README.md',
+        'git diff "$(pwd)/../x" README.md',
+        'git diff -- $(pwd)/../x README.md',
+        'git diff -- `pwd`/../x README.md',
+        'git diff -- "`pwd`/../x" README.md',
+        'git diff `pwd`/../x README.md',
+        'git diff "`pwd`/../x" README.md',
+        'git diff x/$(pwd) README.md',
+        'git diff "$(git rev-parse --show-toplevel)/../x" README.md',
+        'git diff -- "$(pwd)" README.md',
+        'git diff -- `pwd` README.md',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, /outside the checkout/, command);
+    }
+    // A whole word before `--` is still read as a revision, also when the command inside holds a `/`.
+    for (const command of [
+        'git diff $(git merge-base HEAD origin/main) monitor.py',
+        'git diff "$(git merge-base HEAD origin/main)" monitor.py',
+        'git diff "`git merge-base HEAD origin/main`" -- monitor.py',
+        'git diff "$(git merge-base HEAD origin/main)..HEAD" -- monitor.py',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
 });
 
 test('a command string behind flatpak-spawn or systemd-run is checked (#231)', () => {

@@ -587,15 +587,36 @@ function gitDirectory(chdirs, state) {
     return dir;
 }
 
+/** `word` without its `$(...)` and backtick substitutions: the text bash takes as written around them. */
+function outsideSubstitutions(word) {
+    let out = '';
+    let from = 0;
+    for (let i = word.indexOf('$('); i !== -1; i = word.indexOf('$(', from)) {
+        spend();
+        out += word.slice(from, i);
+        from = closeParen(word, i + 2);
+    }
+    return (out + word.slice(from)).replace(/`(?:\\[\s\S]|[^`\\])*`/g, '');
+}
+
+/**
+ * Whether `git diff` operand `word` holds a substitution that stands for a path:
+ * any one after `--`, or one with a `/` beside it (`$(pwd)/../x`). A whole word
+ * before `--`, or one in a revision range, is left alone.
+ */
+function substitutedPath(word, afterDashdash) {
+    if (!/\$\(|`/.test(word)) return false;
+    return afterDashdash || outsideSubstitutions(word).includes('/');
+}
+
 /** Whether `git diff` operand `path`, read from folder `dir`, may name something outside the checkout. */
 function leavesProject(path, dir, away) {
     // `$HOME/x` and `${HOME}/x` are `~/x` once bash has expanded them.
     if (path.startsWith('~') || /^\$\{?HOME\b/.test(path)) return true;
     // Any other variable is a path part this hook cannot read: `$PWD/../x`
     // climbs out of the checkout, `$OLDPWD/x` and `$TMPDIR/x` may lie anywhere,
-    // and `a$X` takes in whatever X holds. A command substitution is left to
-    // the rules below: its output is unknown too, but it is read as a revision
-    // (`git diff $(git merge-base HEAD origin/main) monitor.py`).
+    // and `a$X` takes in whatever X holds. A command substitution is judged by
+    // substitutedPath(), since a whole word of one is often a revision.
     if (PARAMETER_EXPANSION.test(path)) return true;
     // `HEAD..main` is a revision range; only `..` as a whole path part climbs.
     const climbs = isAbsolute(path) || path.split('/').includes('..');
@@ -624,8 +645,11 @@ function checkGitDiff(rest, chdirs, state) {
     const away = dir === null || !pathInProject(dir);
     // Outside the checkout a lone operand before `--` is a revision; two can be two files.
     const twoFiles = operands.length > 1 || operands.some((a) => /\{.*(?:,|\.\.).*\}/.test(a));
-    const named = [...operands.map((word) => [word, away && twoFiles]), ...paths.map((word) => [word, away])];
-    for (const [word, relativeIsOutside] of named) {
+    const named = [
+        ...operands.map((word) => [word, away && twoFiles, false]),
+        ...paths.map((word) => [word, away, true]),
+    ];
+    for (const [word, relativeIsOutside, afterDashdash] of named) {
         spend();
         // `{/dev/null,.env}` is two words to bash; null means too many to read.
         const forms = braceForms(word);
@@ -637,7 +661,7 @@ function checkGitDiff(rest, chdirs, state) {
                         'git diff can print it whole. Leave that file out of the diff.'
                 );
             }
-            if (leavesProject(form, dir, relativeIsOutside)) {
+            if (substitutedPath(form, afterDashdash) || leavesProject(form, dir, relativeIsOutside)) {
                 return block(
                     `Blocked: \`git diff\` naming \`${word}\`, a path outside the checkout or one read from a folder ` +
                         'this hook cannot place inside it; git diffs such paths as plain files. Run git diff from the ' +
