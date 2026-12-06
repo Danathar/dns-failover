@@ -2121,6 +2121,10 @@ function checkSegment(words, state) {
             // `export NAME+=value` appends to NAME; it is kept as `NAME+`, which riskyEnv() reads as NAME.
             const eq = a.indexOf('=');
             const name = eq === -1 ? a : a.slice(0, eq);
+            // `export "${a}PATH=$HOME"` exports a name built at run time (CDPATH, GIT_CONFIG_COUNT): refused
+            // like `declare $v=0`.
+            const built = assignedName(a);
+            if (built !== null && /[^\w-]/.test(built)) return blockSettingsEnvOverwrite(`${cmd} ${a}`);
             // `export HOME=planted`, `declare -x PATH=planted:$PATH`.
             if (eq !== -1 && CONFIG_REACH_ENV.test(name)) return blockConfigReach(`${cmd} ${a}`);
             const base = name.endsWith('+') ? name.slice(0, -1) : name;
