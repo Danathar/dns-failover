@@ -149,7 +149,7 @@ Git commands that could run a program, or read or write a file:
 - **Directory change:** the hook follows `cd` and `pushd` from the folder the
   session is in, including one an earlier call moved to. The folder counts as
   outside the checkout or unknown after a `cd` or `pushd` it cannot place
-  inside, after a relative `cd` or `pushd` on a line that names `CDPATH`, also
+  inside, after a bare relative `cd` or `pushd` (one not starting with `/`, `./` or `../`) on a line that names `CDPATH`, also
   with quote marks or backslashes inside the name (bash searches it first),
   after `popd`, and for a command run through `env -C`, `env --chdir`,
   `chroot`, `nsenter`, `unshare -w` (or `--wd`, `-R`, `--root`) or

@@ -558,6 +558,10 @@ function arithmeticExpressions(input) {
 // A folder operand the shell rewrites before the program sees it.
 const EXPANDING_PATH = /[$`~{*?[\\]/;
 
+// A `cd` target bash never looks up in CDPATH: absolute, or `.`/`..` as a whole
+// first part (`./x`, `../x`, `.`, `..`).
+const NOT_CDPATH_SEARCHED = /^(?:\/|\.\.?(?:\/|$))/;
+
 // A parameter expansion in a word (`$PWD`, `${X}`, `$1`, `$@`), not a `$(...)`
 // substitution, a `$'...'` or `$"..."` string or a lone `$`.
 const PARAMETER_EXPANSION = /\$(?:[A-Za-z_{0-9@*#?!$-])/;
@@ -1754,9 +1758,9 @@ function cdTarget(args, state) {
     const target = args.find((a) => !a.startsWith('-'));
     const base = cwdOf(state);
     if (target === undefined || target === '-' || base === null || EXPANDING_PATH.test(target)) return null;
-    // With CDPATH set on the line (SETS_CDPATH), bash searches it for any
+    // With CDPATH set on the line (MENTIONS_CDPATH), bash searches it for any
     // target that does not start with `/`, `.` or `..` as a whole part.
-    if (state.cdpath && !/^(?:\/|\.\.?(?:\/|$))/.test(target)) return null;
+    if (state.cdpath && !NOT_CDPATH_SEARCHED.test(target)) return null;
     const dir = resolve(base, target);
     return pathInProject(dir) ? dir : null;
 }
@@ -2401,7 +2405,7 @@ function untrackedDirectoryChange(words) {
 // stands on the line, as a fail-closed reading: it can only leave the folder
 // unknown. Nothing is asked of the character before it, because an option can
 // carry the name attached (`printf -vCDPATH`, `read -raCDPATH`).
-const SETS_CDPATH = /CDPATH(?![A-Za-z0-9_])/;
+const MENTIONS_CDPATH = /CDPATH(?![A-Za-z0-9_])/;
 
 /**
  * True when the line names CDPATH, as written or as bash reads it after quote
@@ -2414,12 +2418,12 @@ const SETS_CDPATH = /CDPATH(?![A-Za-z0-9_])/;
  */
 function namesCdpath(command, segments) {
     const unquoted = command.replace(/\\\n|["'\\]/g, '');
-    if (SETS_CDPATH.test(command) || SETS_CDPATH.test(unquoted)) return true;
+    if (MENTIONS_CDPATH.test(command) || MENTIONS_CDPATH.test(unquoted)) return true;
     const pending = [...segments];
     while (pending.length) {
         spend();
         const words = pending.pop();
-        if (SETS_CDPATH.test(words.join(' '))) return true;
+        if (MENTIONS_CDPATH.test(words.join(' '))) return true;
         const at = words.indexOf('eval');
         if (at !== -1) pending.push(...tokenize(words.slice(at + 1).join(' ')));
     }
