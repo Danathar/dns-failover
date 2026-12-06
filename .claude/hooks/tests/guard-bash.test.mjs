@@ -1605,6 +1605,8 @@ test('a relative cd on a line that sets CDPATH leaves the folder unknown (#232)'
         ['export CDPATH=/tmp; cd tests && git log -1', /`git log` run from a folder outside/],
         ['export C{D,}PATH=$HOME; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
         ['export {CD,X}PATH=$HOME; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
+        // more brace forms than the reader lists (over 32): fails closed as CDPATH
+        ['export {C,X}DPATH=$HOME{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}{,}; cd .config && git diff -- x gh/hosts.yml', /`git diff` naming/],
         ['export {C,}DPATH=/tmp; cd tests && git log -1', /`git log` run from a folder outside/],
         ['declare CDPATH=/tmp; pushd tests; git log -1', /`git log` run from a folder outside/],
         ['readonly CDPATH=/tmp; cd tests && git log -1', /`git log` run from a folder outside/],

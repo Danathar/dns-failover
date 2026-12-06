@@ -1720,9 +1720,21 @@ function checkFindExec(args, state) {
 // before the current one (#232): `CDPATH=$HOME; cd .config` lands in
 // ~/.config. A command line that mentions the name in any way (an assignment,
 // an array, export, declare, readonly, read, printf -v, a nameref) may set it,
-// so any mention counts. Matched once quotes, backslashes and `$` are removed,
-// as the shell removes them before a builtin sees the name.
+// so any mention counts.
 const MENTIONS_CDPATH = /CDPATH/;
+
+// Whether a command line may name CDPATH. Three readings, as the shell has
+// several ways to spell the name: the raw text once backslash-newline pairs,
+// quotes, backslashes and `$` are removed (`CDP''ATH`, `CDP\<newline>ATH`); the
+// tokenised words, which hold ANSI-C escapes decoded (`$'\x43DPATH'`); and each
+// brace form of those words (`C{D,}PATH`). A word with too many brace forms to
+// list fails closed, as naming CDPATH.
+function mentionsCdpath(command, segments) {
+    if (MENTIONS_CDPATH.test(command.replace(/\\\n/g, '').replace(/[$"'\\]/g, ''))) return true;
+    return segments.some((words) =>
+        words.some((w) => (braceForms(w) ?? ['CDPATH']).some((f) => MENTIONS_CDPATH.test(f)))
+    );
+}
 
 // The targets bash never looks up in $CDPATH: an absolute path, `.`, `..`,
 // and paths starting with `./` or `../`.
@@ -2399,17 +2411,7 @@ export function checkCommand(command, state = {}) {
     const segments = tokenize(command);
     if (segments.some(untrackedDirectoryChange)) state.cwd = null;
     // Kept on the state, so a substitution or eval string on this line inherits it.
-    // Backslash-newline pairs vanish first (`CDP\<newline>ATH`). The tokenized
-    // words are tested too, as they hold ANSI-C escapes decoded (`$'\x43DPATH'`),
-    // and each brace form of them (`export C{D,}PATH=x`); an unreadable brace fails closed.
-    if (
-        MENTIONS_CDPATH.test(command.replace(/\\\n/g, '').replace(/[$"'\\]/g, '')) ||
-        segments.some((words) =>
-            words.some((w) => (braceForms(w) ?? ['CDPATH']).some((f) => MENTIONS_CDPATH.test(f)))
-        )
-    ) {
-        state.cdpath = true;
-    }
+    if (mentionsCdpath(command, segments)) state.cdpath = true;
     const startedInProject = cwdInProject(state);
     for (const expr of arithmeticExpressions(command)) {
         const r = checkArithmetic(expr, `((${expr}`);

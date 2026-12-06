@@ -150,13 +150,12 @@ Git commands that could run a program, or read or write a file:
   mentions `CDPATH` (bash looks such a folder up there first, so
   `CDPATH=$HOME; cd .config` lands in the home folder; `./`, `../` and
   absolute targets are still followed), and for a command run through
-  `env -C`, `env --chdir`,
-  `chroot`, `nsenter`, `unshare -w` (or `--wd`, `-R`, `--root`) or
-  `find -execdir`. From there, or with `git -C` leading outside, `git diff` may
-  not name a relative path after `--`, or give two or more operands; pytest and
-  relative container mounts are refused after such a move too. So are `git log`
-  and `git show` from a shell or wrapper that has left the checkout, unless
-  `git -C` brings git back inside. `systemd-run`, `flatpak-spawn` or `bwrap` in
+  `env -C`, `env --chdir`, `chroot`, `nsenter`, `unshare -w` (or `--wd`, `-R`,
+  `--root`) or `find -execdir`. From there, or with `git -C` leading outside,
+  `git diff` may not name a relative path after `--`, or give two or more
+  operands; pytest and relative container mounts are refused after such a move
+  too. So are `git log` and `git show` from a shell or wrapper that has left
+  the checkout, unless `git -C` brings git back inside. `systemd-run`, `flatpak-spawn` or `bwrap` in
   front of a command the hook checks is refused whatever their arguments, and so
   is a command string one of their arguments carries (`script -qc '...'`,
   `env -S '...'`); a string handed to `echo`, `printf` or `grep` there is data.
