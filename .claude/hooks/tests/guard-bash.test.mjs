@@ -1662,6 +1662,32 @@ test('a cd target written with a variable is not followed, even the project root
     assert.equal(r.status, 0, r.stderr);
 });
 
+test('a cd into a folder the line may have made or relinked is not followed (#244)', () => {
+    // ln makes t a link out of the checkout before cd follows it, so git
+    // reads the repository and configuration of the folder it points to.
+    for (const command of [
+        'ln -s /tmp t && cd t && git log -p',
+        'ln -s /tmp t; cd t; git show HEAD',
+        'ln -s /tmp t; x="$(cd t && git log -1)"',
+        'ln -s /tmp t; pushd t; git log -1',
+        // a folder that does not exist yet, whatever program makes it
+        'cd not-made-yet && git show HEAD',
+        // ln may replace a link that exists, so no target is followed on its line
+        'ln -sfn /tmp tests/x; cd tests && git log -1',
+        '/bin/ln -s /tmp t; cd t && git log -1',
+        "l''n -s /tmp t; cd t && git log -1",
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, /`git (?:log|show)` run from a folder outside/, command);
+    }
+    // a folder that exists, on a line without ln, is followed as before
+    for (const command of ['cd tests && git log -1', 'cd tests && git show HEAD', 'echo kiln; cd tests && git log -1']) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+});
+
 test('every refusal carries the repository guidance', () => {
     const r = run('python3 monitor.py --dry-run');
     assert.equal(r.status, 2);
