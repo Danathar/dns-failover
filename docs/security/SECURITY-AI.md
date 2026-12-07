@@ -152,7 +152,10 @@ Git commands that could run a program, or read or write a file:
   absolute targets are still followed), after a `cd` or `pushd` whose target
   holds a variable, even `cd "$CLAUDE_PROJECT_DIR"` (the shared corpus allows
   that one; this hook refuses it on purpose and asks for the full path as a
-  call of its own), and for a command run through
+  call of its own), after a `cd` or `pushd` into a folder that does not exist
+  yet (the line may make it as a link out, as in `ln -s /tmp t && cd t`) or on
+  a line that mentions `ln` (which can replace a link that exists), and for a
+  command run through
   `env -C`, `env --chdir`, `chroot`, `nsenter`, `unshare -w` (or `--wd`, `-R`,
   `--root`) or `find -execdir`. From there, or with `git -C` leading outside,
   `git diff` may not name a relative path after `--`, or give two or more
@@ -213,7 +216,8 @@ permits nothing: `AGENTS.md` and this policy still apply.
   rule for (`setarch x86_64 ./tailscale-dns-failover/monitor.py`).
 - Many commands run from outside the checkout, such as `git status` after a
   `cd` out of it. A `CDPATH` set outside the command line, such as in a shell
-  profile, is not seen. The secret-file rule covers `git diff` operands only, not
+  profile, is not seen, nor is a link to an existing folder replaced by a
+  program other than `ln`. The secret-file rule covers `git diff` operands only, not
   other ways to print a file.
 
 `.claude/settings.json` pre-approves none of the `git branch`, `git blame`,

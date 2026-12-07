@@ -1740,6 +1740,30 @@ function mentionsCdpath(command, segments) {
 // and paths starting with `./` or `../`.
 const CDPATH_EXEMPT_TARGET = /^(?:\/|\.\.?(?:\/|$))/;
 
+// `ln` makes or replaces a link before a later `cd` on the same line follows
+// it (`ln -s /tmp t && cd t`, `ln -sfn /tmp link; cd link`), so the folder the
+// hook sees on disk is not the one the shell enters. The raw text is read the
+// way mentionsCdpath() reads it (quotes, backslashes and `$` removed), and the
+// tokenised words by their base name and each brace form (`/bin/ln`,
+// `$'\x6cn'`, `l{n,}`). A word with too many brace forms to list fails closed,
+// as naming ln.
+const MENTIONS_LN = /(?:^|[^\w.+-])ln(?:$|[^\w.+-])/;
+
+function mentionsLink(command, segments) {
+    if (MENTIONS_LN.test(command.replace(/\\\n/g, '').replace(/[$"'\\]/g, ''))) return true;
+    return segments.some((words) => words.some((w) => (braceForms(w) ?? ['ln']).some((f) => basename(f) === 'ln')));
+}
+
+/** Whether a path exists now, links followed. A dangling link does not. */
+function existsNow(path) {
+    try {
+        statSync(path);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 /** Where `cd DIR` leaves the shell: DIR if it is plainly inside the project, else null (unknown). */
 function cdTarget(args, state) {
     const target = args.find((a) => !a.startsWith('-'));
@@ -1747,7 +1771,12 @@ function cdTarget(args, state) {
     if (target === undefined || target === '-' || base === null || EXPANDING_PATH.test(target)) return null;
     // With CDPATH set on this line the folder depends on its value.
     if (state.cdpath && !CDPATH_EXEMPT_TARGET.test(target)) return null;
+    // With ln on this line the target may have become a link out of the checkout.
+    if (state.linking) return null;
     const dir = resolve(base, target);
+    // A folder that does not exist yet is made by this line, by ln or any
+    // other program, and may be a link out of the checkout (#244).
+    if (!existsNow(dir)) return null;
     return pathInProject(dir) ? dir : null;
 }
 
@@ -2412,6 +2441,7 @@ export function checkCommand(command, state = {}) {
     if (segments.some(untrackedDirectoryChange)) state.cwd = null;
     // Kept on the state, so a substitution or eval string on this line inherits it.
     if (mentionsCdpath(command, segments)) state.cdpath = true;
+    if (mentionsLink(command, segments)) state.linking = true;
     const startedInProject = cwdInProject(state);
     for (const expr of arithmeticExpressions(command)) {
         const r = checkArithmetic(expr, `((${expr}`);
