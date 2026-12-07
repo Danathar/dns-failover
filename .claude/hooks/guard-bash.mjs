@@ -576,6 +576,8 @@ function namesSecretFile(word) {
 
 /** The folder git runs in after its `-C` options, or null when this hook cannot tell. */
 function gitDirectory(chdirs, state) {
+    // With ln on this line a `-C` folder may have become a link out of the checkout (#246).
+    if (state.linking && chdirs.length > 0) return null;
     let dir = cwdOf(state);
     for (const value of chdirs) {
         if (EXPANDING_PATH.test(value) || (dir === null && !isAbsolute(value))) return null;
@@ -1087,6 +1089,8 @@ const pytestExtra = (a) =>
 function operandInProject(operand, state) {
     const path = operand.replace(/::[\s\S]*$/, '');
     if (path === '' || path.startsWith('@') || /[$`~{\\]/.test(path)) return false;
+    // With ln on this line an operand may have been made or replaced as a link out of the checkout (#246).
+    if (state.linking) return false;
     const base = cwdOf(state);
     if (base === null) return false;
     const abs = resolve(base, path);
@@ -1127,7 +1131,10 @@ function checkPytest(args, env, state) {
     }
     const stray = operands.find((o) => !operandInProject(o, state));
     if (stray !== undefined) {
-        return block(`Blocked: \`pytest ${stray}\`; test paths must be relative paths inside the project (no .., ~, $, @file, or absolute paths elsewhere).`);
+        return block(
+            `Blocked: \`pytest ${stray}\`; test paths must be relative paths inside the project (no .., ~, $, @file, ` +
+                'or absolute paths elsewhere), on a line that does not run ln.'
+        );
     }
     return null;
 }

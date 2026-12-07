@@ -338,6 +338,8 @@ const allowed = [
     'cat <<EOF\n(( PATH = 1 ))\nEOF',
     'cat <<EOF\na "b\n(( PATH = 1 ))\nEOF',
     'echo \\(\\( PATH \\)\\); git log -1',
+    // a harmless here-string stays allowed
+    'cat <<< "$(git log -1)"',
 ];
 
 const blocked = [
@@ -845,6 +847,25 @@ const blocked = [
     ['((#)); git push --force origin main', 'force push'],
     ["(( y = 1 <<E ))\necho 'x\nE\n' ; git push --force origin main", 'force push'],
     ["(( y = 1 <<E ))\necho 'x\nE\n' ; echo $(git push --force origin main)", 'force push'],
+    // `<<<` is a here-string, not a `<<` here-document, and the word after a redirection
+    // opens no `case`: bash still runs what these hide
+    ['cat <<< "$(git push --force origin main)"', 'force push'],
+    ['cat <<< $(sudo true)', 'privilege escalation'],
+    ['cat <<<"$(sudo true)"', 'privilege escalation'],
+    ['cat <<< `sudo true`', 'privilege escalation'],
+    ['x=$(cat <<< E\n)\nE\ngit push origin main -f', 'force push'],
+    ['cat < <(sudo true)', 'privilege escalation'],
+    ['x=$(<<< case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(<<E case x in\nE\n)\ngit push origin main -f', 'force push'],
+    ['x=$(< case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(> case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(>& case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(>| case x in)\ngit push origin main -f', 'force push'],
+    ['x=$(>\tcase x in)\ngit push origin main -f', 'force push'],
+    ['echo "$(tee >(cat); sudo true)"', 'privilege escalation'],
+    ['echo "$(cat <(<f); sudo true)"', 'privilege escalation'],
+    ['x=$(case x in x) cat;; esac<<<y)\ngit push origin main -f', 'force push'],
+    ['echo "$(true <|case y in y) sudo true;; esac)"', 'privilege escalation'],
 ];
 
 // ---------------------------------------------------------------------------
@@ -1683,6 +1704,31 @@ test('a cd into a folder the line may have made or relinked is not followed (#24
     }
     // a folder that exists, on a line without ln, is followed as before
     for (const command of ['cd tests && git log -1', 'cd tests && git show HEAD', 'echo kiln; cd tests && git log -1']) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+});
+
+test('git -C and pytest paths are not trusted on a line that runs ln (#246)', () => {
+    // ln makes or replaces t as a link out of the checkout before git or
+    // pytest reads it; on disk the hook would see no link, or the old one.
+    for (const [command, refusal] of [
+        ['ln -s / t; git -C t diff -- x etc/hostname', /`git diff` naming/],
+        ['ln -s / t && git -C t diff a etc/hostname', /`git diff` naming/],
+        ['ln -sfn / tests/x; git -C tests/x diff -- x etc/hostname', /`git diff` naming/],
+        ['/bin/ln -s / t; git -C t diff -- x etc/hostname', /`git diff` naming/],
+        ['ln -s /tmp t; pytest t', /inside the project/],
+        ['ln -s /tmp t; python3 -m pytest t/test_x.py', /inside the project/],
+        // ln may replace a file that exists, so no operand is trusted on its line
+        ['ln -sf /tmp/evil.py tests/unit/test_x.py; python3 -m pytest tests/unit', /inside the project/],
+        ['ln -s /tmp t; python3 -m coverage run -m pytest t', /inside the project/],
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, refusal, command);
+    }
+    // the same commands on a line without ln are judged as before
+    for (const command of ['git -C tests/work diff -- x README.md', 'python3 -m pytest tests/unit', 'echo kiln; pytest tests/unit']) {
         const r = run(command);
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);
     }

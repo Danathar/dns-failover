@@ -160,7 +160,8 @@ Git commands that could run a program, or read or write a file:
   `--root`) or `find -execdir`. From there, or with `git -C` leading outside,
   `git diff` may not name a relative path after `--`, or give two or more
   operands; pytest and relative container mounts are refused after such a move
-  too. So are `git log` and `git show` from a shell or wrapper that has left
+  too. On a line that mentions `ln`, a `git -C` folder is not followed either,
+  and pytest may not name a test path (`ln -s /tmp t; pytest t`). So are `git log` and `git show` from a shell or wrapper that has left
   the checkout, unless `git -C` brings git back inside. `systemd-run`, `flatpak-spawn` or `bwrap` in
   front of a command the hook checks is refused whatever their arguments, and so
   is a command string one of their arguments carries (`script -qc '...'`,
@@ -178,6 +179,8 @@ How the hook finds the command to check:
   one fed to a shell or Python as its program is still examined. Command
   substitutions in an unquoted body are checked, and a quote mark in a body
   hides nothing after it.
+- **Here-string:** `<<<` is no here-document: its word is read like any other,
+  so a command substitution in it is checked.
 - **Shell expansion:** a command substitution, `$( )` or backticks, is checked
   as a command, also inside double quotes. `$'...'` strings are decoded as bash
   decodes them, and one the hook could misread (holding `\'`, for example) is
