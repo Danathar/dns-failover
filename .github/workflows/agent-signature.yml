@@ -1,21 +1,24 @@
 name: Agent PR signature
 
-# Checks, while an agent pull request is still open, the signature requirement
-# that `agent-audit.yml` checks only after merge: the PR body must have a
+# Checks, while an agent pull request is still open, two requirements that
+# `agent-audit.yml` checks only after merge: the PR body must have a
 # `-- hive: agent=<name> ...` line (`— hive:`, with an em dash, on PRs from
-# before 2026-11-18; both count). A merged PR's body is out of reach, so a
-# finding in the weekly audit cannot be repaired; this check catches it while
-# the description can still be edited (it reruns on `edited`).
+# before 2026-11-18; both count), and must link an issue: a closing keyword
+# before an issue of this repository or, for the Hive App's PRs, a `Refs #N` or
+# `No issue: <reason>` line. A merged PR's body is out of reach, so a finding in
+# the weekly audit cannot be repaired; this check catches it while the
+# description can still be edited (it reruns on `edited`).
 #
 # Runs only for the Hive GitHub App's PRs (`danathar-atomic-hive[bot]`, the
 # webhook spelling of `app/danathar-atomic-hive`) and for `ai-fix/` branches;
 # every other PR gets a skipped job. scripts/check-pr-signature.mjs calls the
-# audit's own `findSignature` from scripts/ai-audit-report.mjs, so the two
-# checks cannot drift (tests: scripts/tests/check-pr-signature.test.mjs).
+# audit's own `findSignature` and `hiveLinkNote` from
+# scripts/ai-audit-report.mjs, so those rules cannot drift (tests:
+# scripts/tests/check-pr-signature.test.mjs).
 #
 # Read-only: `pull_request` (never `pull_request_target`), `contents: read`,
-# no secrets, nothing written. The body reaches the script only through
-# `env:`. Advisory: it is not in .github/rulesets/main.json; the owner may make
+# no secrets, nothing written. The body and author reach the script only
+# through `env:`. Advisory: it is not in .github/rulesets/main.json; the owner may make
 # job `signature` required once it has run clean for a month.
 
 on:
@@ -40,7 +43,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check the signature line
+      - name: Check the signature line and issue link
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: node scripts/check-pr-signature.mjs

@@ -71,7 +71,7 @@ function lines(body) {
  * Lines of the body that are not inside a fenced code block (the fence lines
  * themselves are skipped too). Fenced lines are examples, not statements.
  */
-function unfencedLines(body) {
+export function unfencedLines(body) {
     const out = [];
     let fence = null;
     for (const line of lines(body)) {
