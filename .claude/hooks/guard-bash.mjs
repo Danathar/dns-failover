@@ -65,7 +65,9 @@
 //     two choose the global git config file, PATH chooses which git runs.
 //     The same names, and the GIT_CONFIG_* ones, assigned by read, mapfile,
 //     getopts, printf -v, let or a loop variable, or named in an arithmetic
-//     command or expansion (`(( PATH = 1 ))`, `: $(( HOME = 1 ))`).
+//     command or expansion (`(( PATH = 1 ))`, `: $(( HOME = 1 ))`, `$[ HOME = 1 ]`,
+//     `${x:HOME=1}`, `[[ x=HOME=1 -eq 1 ]]`, an integer variable's value), or
+//     reached through a nameref (`declare -n r=HOME; r=/tmp`).
 //   - git, node, python/pytest, curl/wget, systemctl/service/tailscale or a
 //     shell run through xargs: xargs appends words read at run time
 //     (`printf '%s\n' --output=FILE | xargs git log`), so none of the
@@ -536,6 +538,26 @@ function checkArithmetic(expr, what) {
     return null;
 }
 
+// The text up to the bracket that closes the one opened just before `j`, or the end of the text.
+function closeDelimiter(text, j, open, close) {
+    let depth = 1;
+    for (; j < text.length; j++) {
+        if (text[j] === open) depth++;
+        else if (text[j] === close && --depth === 0) return j;
+    }
+    return text.length;
+}
+
+// `${name:offset}` and `${name:offset:length}`, up to the start of the offset. `:-`, `:=`,
+// `:+` and `:?` are default-value forms whose word is not arithmetic.
+const SUBSTRING_EXPANSION = /\$\{[!#]?(?:[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?|[@*0-9]):(?![-=+?])/y;
+
+/** The refusal for an arithmetic value that names a variable git reads, or holds a `$` or backtick this hook cannot expand. */
+function checkIntegerValue(value, what) {
+    if (/[$`]/.test(value)) return blockConfigReach(what);
+    return checkArithmetic(value, what);
+}
+
 // `(( PATH = 1 ))` and `: $(( HOME = 1 ))` assign as `let PATH=1` does. The
 // reader splits the parens off and leaves the plain words `PATH = 1`, so the
 // expressions are found here on the command line. Single-quoted text, comments
@@ -548,6 +570,18 @@ function arithmeticExpressions(input) {
     walkExpanded(input, (text, i, inDouble) => {
         // a `$(...)` body is read as a command of its own; step over it so its quotes do not skew this one
         if (text[i] === '$' && text[i + 1] === '(' && text[i + 2] !== '(') return closeParen(text, i + 2);
+        // `$[ HOME = 7 ]`, the legacy spelling of `$(( ))`; read on, so a nested one is found too
+        if (text[i] === '$' && text[i + 1] === '[') {
+            found.push(text.slice(i + 2, closeDelimiter(text, i + 2, '[', ']')));
+            return undefined;
+        }
+        // `${x:HOME=1}` and `${x:0:HOME=1}`: a substring offset and length are arithmetic
+        if (text[i] === '$' && text[i + 1] === '{') {
+            SUBSTRING_EXPANSION.lastIndex = i;
+            const m = SUBSTRING_EXPANSION.exec(text);
+            if (m) found.push(text.slice(i + m[0].length, closeDelimiter(text, i + 2, '{', '}')));
+            return undefined;
+        }
         if (text[i] !== '(' || text[i + 1] !== '(' || (inDouble && text[i - 1] !== '$')) return undefined;
         const end = closeParen(text, i + 1);
         found.push(text.slice(i + 2, end));
@@ -1749,16 +1783,21 @@ const CDPATH_EXEMPT_TARGET = /^(?:\/|\.\.?(?:\/|$))/;
 
 // `ln` makes or replaces a link before a later `cd` on the same line follows
 // it (`ln -s /tmp t && cd t`, `ln -sfn /tmp link; cd link`), so the folder the
-// hook sees on disk is not the one the shell enters. The raw text is read the
+// hook sees on disk is not the one the shell enters. `mv` and `cp` do the same
+// (`mv out tests && cd tests`, `rm -rf tests && cp -P out tests`: the name is
+// a folder inside the checkout when the line is read and a link out of it by
+// the time cd or git -C follows it). The raw text is read the
 // way mentionsCdpath() reads it (quotes, backslashes and `$` removed), and the
 // tokenised words by their base name and each brace form (`/bin/ln`,
 // `$'\x6cn'`, `l{n,}`). A word with too many brace forms to list fails closed,
 // as naming ln.
-const MENTIONS_LN = /(?:^|[^\w.+-])ln(?:$|[^\w.+-])/;
+const MENTIONS_LN = /(?:^|[^\w.+-])(?:ln|mv|cp)(?:$|[^\w.+-])/;
+
+const LINKERS = new Set(['ln', 'mv', 'cp']);
 
 function mentionsLink(command, segments) {
     if (MENTIONS_LN.test(command.replace(/\\\n/g, '').replace(/[$"'\\]/g, ''))) return true;
-    return segments.some((words) => words.some((w) => (braceForms(w) ?? ['ln']).some((f) => basename(f) === 'ln')));
+    return segments.some((words) => words.some((w) => (braceForms(w) ?? ['ln']).some((f) => LINKERS.has(basename(f)))));
 }
 
 /** Whether a path exists now, links followed. A dangling link does not. */
@@ -1961,6 +2000,14 @@ function checkSegment(words, state) {
             if (w[0] === 'function' || (w[0] === 'coproc' && w[2] === '{')) w.shift();
             w.shift();
         }
+        // `declare -i n; n=HOME=5`: a plain assignment to an integer variable is arithmetic.
+        if (state.integers) {
+            for (const [key, value] of Object.entries(inlineEnv)) {
+                if (!state.integers.has(key.replace(/\+$/, ''))) continue;
+                const r = checkIntegerValue(value, `${key}=${value}`);
+                if (r) return r;
+            }
+        }
         // `GIT_CONFIG_COUNT[0]=0` is an assignment too (isAssignment() reads no subscript).
         if (w.length && /^\w*GIT_CONFIG\w*\[[^=]*\]\+?=/.test(w[0])) return blockSettingsEnvOverwrite(w[0]);
         // `PATH[0]=planted` assigns PATH itself the same way.
@@ -2123,6 +2170,17 @@ function checkSegment(words, state) {
     const nested = () => Object.create(here);
     const env = { ...(state.exportedEnv ?? {}), ...inlineEnv };
 
+    // An integer variable's value is arithmetic: `declare -i n=HOME=1` sets HOME. Its
+    // later plain assignments are arithmetic too, so its name is remembered for them.
+    if ((cmd === 'declare' || cmd === 'typeset' || cmd === 'local') && args.some((a) => /^-[a-zA-Z]*i/.test(a))) {
+        for (const a of args.filter((x) => !x.startsWith('-'))) {
+            const eq = a.indexOf('=');
+            (state.integers ??= new Set()).add(assignedName(a) ?? a);
+            if (eq === -1) continue;
+            const r = checkIntegerValue(a.slice(eq + 1), `${cmd} -i ${a}`);
+            if (r) return r;
+        }
+    }
     // A nameref (`declare -n r=GIT_CONFIG_COUNT`) makes a later `unset r`
     // remove the variable it points to, and `unset r` itself looks harmless.
     // Refuse a nameref whose target contains GIT_CONFIG or is not a plain
@@ -2131,6 +2189,9 @@ function checkSegment(words, state) {
     if ((cmd === 'declare' || cmd === 'typeset' || cmd === 'local') && args.some((a) => /^-[a-zA-Z]*n/.test(a))) {
         const ref = args.find((a) => !a.startsWith('-') && (!a.includes('=') || removesSettingsEnv(a.slice(a.indexOf('=') + 1))));
         if (ref !== undefined) return blockSettingsEnvRemoval(`${cmd} -n ${ref}`);
+        // `declare -n r=HOME; r=/tmp` assigns HOME through the reference.
+        const reachRef = args.find((a) => !a.startsWith('-') && a.includes('=') && CONFIG_REACH_ENV.test(a.slice(a.indexOf('=') + 1)));
+        if (reachRef !== undefined) return blockConfigReach(`${cmd} -n ${reachRef}`);
     }
     // `declare +x NAME` un-exports NAME, as `export -n NAME` does; both are
     // recorded so the GIT_CONFIG_* rule in checkGit() refuses a later git.
@@ -2208,6 +2269,16 @@ function checkSegment(words, state) {
     // A loop with no name tests the text "undefined", which is not one of the names.
     if ((cmd === 'for' || cmd === 'select') && CONFIG_REACH_ENV.test(args[0])) {
         return blockConfigReach(`${cmd} ${args[0]}`);
+    }
+    // Both sides of a `[[ ]]` number comparison are arithmetic: `[[ x=HOME=1 -eq 1 ]]` sets HOME.
+    if (cmd === '[[') {
+        for (let k = 0; k < args.length; k++) {
+            if (!/^-(?:eq|ne|lt|le|gt|ge)$/.test(args[k])) continue;
+            for (const side of [args[k - 1], args[k + 1]]) {
+                const r = side === undefined ? null : checkArithmetic(side, `[[ ${side} ${args[k]} ]]`);
+                if (r) return r;
+            }
+        }
     }
     if (cmd === 'let') {
         const expr = args.find((a) => a.includes('GIT_CONFIG') || a.includes('$'));

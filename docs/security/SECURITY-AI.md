@@ -154,13 +154,13 @@ Git commands that could run a program, or read or write a file:
   that one; this hook refuses it on purpose and asks for the full path as a
   call of its own), after a `cd` or `pushd` into a folder that does not exist
   yet (the line may make it as a link out, as in `ln -s /tmp t && cd t`) or on
-  a line that mentions `ln` (which can replace a link that exists), and for a
+  a line that mentions `ln`, `mv` or `cp` (which can make or replace a link that exists), and for a
   command run through
   `env -C`, `env --chdir`, `chroot`, `nsenter`, `unshare -w` (or `--wd`, `-R`,
   `--root`) or `find -execdir`. From there, or with `git -C` leading outside,
   `git diff` may not name a relative path after `--`, or give two or more
   operands; pytest and relative container mounts are refused after such a move
-  too. On a line that mentions `ln`, a `git -C` folder is not followed either,
+  too. On a line that mentions `ln`, `mv` or `cp`, a `git -C` folder is not followed either,
   and pytest may not name a test path (`ln -s /tmp t; pytest t`). So are `git log` and `git show` from a shell or wrapper that has left
   the checkout, unless `git -C` brings git back inside. `systemd-run`, `flatpak-spawn` or `bwrap` in
   front of a command the hook checks is refused whatever their arguments, and so
