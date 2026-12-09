@@ -2114,7 +2114,20 @@ function checkSegment(words, state) {
         }
         // Look through the wrapper to the command it runs: skip its own options
         // (and their values), NAME=value words, and operands such as timeout's duration.
-        const idx = wrapperTarget(w);
+        // wrapperTarget() reads a -v anywhere in `command ...` as the lookup form,
+        // so `command printf -v HOME 1` looks like a lookup. Only command's own
+        // leading options (-p, -v, -V, --) decide; its target is the first word after them.
+        let idx = wrapperTarget(w);
+        if (cmd === 'command' && idx === -1) {
+            let k = 1;
+            while (k < w.length && /^-[a-zA-Z]+$/.test(w[k])) {
+                if (/[vV]/.test(w[k])) break;
+                k++;
+            }
+            if (k < w.length && /^-[a-zA-Z]+$/.test(w[k])) k = w.length; // a real lookup
+            else if (w[k] === '--') k++;
+            if (k < w.length) idx = k;
+        }
         for (const x of w.slice(1, idx === -1 ? w.length : idx)) {
             if (isAssignment(x)) {
                 const eq = x.indexOf('=');
