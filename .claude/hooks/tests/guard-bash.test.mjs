@@ -507,6 +507,30 @@ const blocked = [
     ["cat <<< 'x'\n(( PATH = 1 ))\ngit log -1", 'which program runs as git (PATH)'],
     ["echo it\\'s; (( PATH = 1 )); git log -1", 'which program runs as git (PATH)'],
     ["echo 'a' $'b' x#y; (( PATH = 1 )); git log -1", 'which program runs as git (PATH)'],
+    // the legacy $[ ], a substring offset or length, an integer variable, a nameref,
+    // a [[ ]] number test and a descriptor variable assign too (#249)
+    ['echo $[HOME=7]; git log -p', 'changes where git reads its global config'],
+    ['x=abc; y="${x:HOME=1}"; git log -p', 'changes where git reads its global config'],
+    ['x=abc; echo ${x:0:HOME=1}; git log -p', 'changes where git reads its global config'],
+    ['declare -i n=HOME=1; git log -p', 'changes where git reads its global config'],
+    ['f() { local -i n=GIT_CONFIG_COUNT=0; }; f; git log -p', 'overwrites the GIT_CONFIG_* settings env'],
+    ['declare -i n; n=HOME=5; git log -p', 'changes where git reads its global config'],
+    ['n=HOME=5; declare -i n; git log -p', 'changes where git reads its global config'],
+    ['declare -i n; export n=HOME=5; git log -p', 'changes where git reads its global config'],
+    ['declare -i n; n=$v; git log -p', 'gives an integer variable'],
+    ['declare -n r=HOME; r=/tmp; git log -p', 'changes where git reads its global config'],
+    ['[[ x=HOME=1 -eq 1 ]]; git log -p', 'changes where git reads its global config'],
+    ['[[ 1 && x=HOME=1 -eq 1 ]]; git log -p', 'changes where git reads its global config'],
+    ['command -p printf -v HOME 1; git log -p', '`printf -v HOME`'],
+    ['command printf -v HOME 1; git log -p', '`printf -v HOME`'],
+    [': {PATH}<<<x; git log -1', 'which program runs as git (PATH)'],
+    [': {a[HOME=7]}<<<x; git log -p', 'changes where git reads its global config'],
+    // variables bash expands to a folder this hook does not know
+    ['git diff -- "$PWD/../x" README.md', 'outside the checkout'],
+    ['git diff $TMPDIR/x README.md', 'outside the checkout'],
+    ['git diff "${OLDPWD}/x" README.md', 'outside the checkout'],
+    // git -C may follow a link made on the same line
+    ['ln -s /tmp t && git -C t log -p -1', 'git log'],
     // a subscript assigns the variable itself
     ['PATH[0]=planted; git log -1', '`PATH[0]=planted`'],
     ['HOME[0]+=/planted; git log -p', 'changes where git reads its global config'],
@@ -1731,6 +1755,58 @@ test('git -C and pytest paths are not trusted on a line that runs ln (#246)', ()
     for (const command of ['git -C tests/work diff -- x README.md', 'python3 -m pytest tests/unit', 'echo kiln; pytest tests/unit']) {
         const r = run(command);
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+});
+
+test('git is not trusted on a line that moves or copies a folder into place (#249)', () => {
+    // mv or cp can put a link out of the checkout where a folder was, so cd and git -C follow it
+    for (const command of [
+        'mv tests t2 && mv out tests && cd tests && git diff -- .profile .bashrc',
+        'mv tests t2; mv out tests; cd tests; git log -p',
+        'rm -rf tests && cp -P out tests && cd tests && git diff -- .profile .bashrc',
+        'mv tests t2 && mv out tests && git -C tests diff -- .profile .bashrc',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+    }
+});
+
+test('the new arithmetic rules leave ordinary lines alone (#249)', () => {
+    for (const command of [
+        'declare -i n=1; n=2; git log -p',
+        'x=HOME=5; git log -1',
+        'x=abc; echo ${x:0:1} ${x:-HOME} ${PATH}; git log -1',
+        '[[ -n a && 1 -eq 1 ]] && git log -1',
+        'command -v git && git log -1',
+        'echo {} {fd}; git log -1',
+        'git diff -- "$CLAUDE_PROJECT_DIR/README.md"',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+});
+
+test('a line of unclosed $[ is refused within the time budget', () => {
+    const started = Date.now();
+    const r = run('$['.repeat(200000));
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /could not finish checking/);
+    assert.ok(Date.now() - started < 12000);
+});
+
+test('long words and nested openers do not outrun the time budget (#249)', () => {
+    for (const command of [`echo ${'['.repeat(200000)}=1`, `echo ${'$['.repeat(6000)}${'a '.repeat(150000)}`]) {
+        const started = Date.now();
+        run(command);
+        assert.ok(Date.now() - started < 12000, command.slice(0, 20));
+    }
+});
+
+test('a refusal caused by mv or cp names them (#249)', () => {
+    for (const command of ['cp a b && python3 -m pytest tests/unit', 'cp a b && git -C . log -1', 'cp a b && git -C . diff -- x README.md']) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, /ln, mv or cp/);
     }
 });
 

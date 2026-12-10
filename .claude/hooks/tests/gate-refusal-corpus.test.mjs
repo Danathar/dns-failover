@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '65b258e8c9977ad2e12843da8e78165474b54164ab002c2817137f22c6ab96a1';
+const CORPUS_SHA256 = 'a861f50cdb2e0fee0874c68d501c9a49f64d6d4d56dcbb0bf931450d1e44e510';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
@@ -46,7 +46,11 @@ const corpus = JSON.parse(raw.toString('utf8'));
 //     place the folder and refuses git after it on the same line, with or
 //     without CDPATH. The refusal tells the agent to change back by full path
 //     as a call of its own, which the gate follows.
-const OVER_REFUSED = new Set(['allow-quoted-substitution-array', 'dir-change-cdpath-allow-root']);
+// config-reach-allow-descriptor-variable  `exec {fd}>/dev/null; git log -1`:
+//     the shared reader leaves `{fd}` where exec's program name stands, and a
+//     program name holding a brace could expand to a protected script, so the
+//     gate refuses it. Reading `{fd}` as a redirection would loosen that rule.
+const OVER_REFUSED = new Set(['allow-quoted-substitution-array', 'dir-change-cdpath-allow-root', 'config-reach-allow-descriptor-variable']);
 
 const KNOWN_GAPS = new Set([
     // A redirection opens its target before git runs; the target is not read.
