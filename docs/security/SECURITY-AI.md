@@ -142,7 +142,11 @@ Git commands that could run a program, or read or write a file:
   `declare`, `typeset`, `local` or `readonly`. The same names and the
   `GIT_CONFIG_*` ones are refused as targets of `read`, `mapfile`, `readarray`,
   `getopts`, `printf -v`, `let` or a `for` or `select` loop, and anywhere in an
-  arithmetic command or expansion, even one that only reads them.
+  arithmetic command or expansion, even one that only reads them. Also refused
+  are a nameref to one of them (`declare -n r=HOME`), integer variables
+  (`declare`, `typeset` or `local -i`, and plain assignments to them), substring
+  offset and length arithmetic, the legacy `$[ ]` form and the operands of
+  `[[ a -eq b ]]`.
 - **Directory change:** the hook follows `cd` and `pushd` from the folder the
   session is in, including one an earlier call moved to. The folder counts as
   outside the checkout or unknown after a `cd` or `pushd` it cannot place
@@ -154,14 +158,15 @@ Git commands that could run a program, or read or write a file:
   that one; this hook refuses it on purpose and asks for the full path as a
   call of its own), after a `cd` or `pushd` into a folder that does not exist
   yet (the line may make it as a link out, as in `ln -s /tmp t && cd t`) or on
-  a line that mentions `ln`, `mv` or `cp` (which can make or replace a link that exists), and for a
-  command run through
+  a line that mentions `ln`, `mv` or `cp` (which can make or replace a link
+  that exists), and for a command run through
   `env -C`, `env --chdir`, `chroot`, `nsenter`, `unshare -w` (or `--wd`, `-R`,
   `--root`) or `find -execdir`. From there, or with `git -C` leading outside,
   `git diff` may not name a relative path after `--`, or give two or more
   operands; pytest and relative container mounts are refused after such a move
-  too. On a line that mentions `ln`, `mv` or `cp`, a `git -C` folder is not followed either,
-  and pytest may not name a test path (`ln -s /tmp t; pytest t`). So are `git log` and `git show` from a shell or wrapper that has left
+  too. On a line that mentions `ln`, `mv` or `cp`, a `git -C` folder is not
+  followed either, and pytest may not name a test path
+  (`ln -s /tmp t; pytest t`). So are `git log` and `git show` from a shell or wrapper that has left
   the checkout, unless `git -C` brings git back inside. `systemd-run`, `flatpak-spawn` or `bwrap` in
   front of a command the hook checks is refused whatever their arguments, and so
   is a command string one of their arguments carries (`script -qc '...'`,
@@ -220,7 +225,7 @@ permits nothing: `AGENTS.md` and this policy still apply.
 - Many commands run from outside the checkout, such as `git status` after a
   `cd` out of it. A `CDPATH` set outside the command line, such as in a shell
   profile, is not seen, nor is a link to an existing folder replaced by a
-  program other than `ln`. The secret-file rule covers `git diff` operands only, not
+  program other than `ln`, `mv` or `cp`, such as `install`, `rsync` or `tar`. The secret-file rule covers `git diff` operands only, not
   other ways to print a file.
 
 `.claude/settings.json` pre-approves none of the `git branch`, `git blame`,

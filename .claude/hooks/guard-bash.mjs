@@ -610,7 +610,7 @@ function namesSecretFile(word) {
 
 /** The folder git runs in after its `-C` options, or null when this hook cannot tell. */
 function gitDirectory(chdirs, state) {
-    // With ln on this line a `-C` folder may have become a link out of the checkout (#246).
+    // With ln, mv or cp on this line a `-C` folder may have become a link out of the checkout (#246).
     if (state.linking && chdirs.length > 0) return null;
     let dir = cwdOf(state);
     for (const value of chdirs) {
@@ -1123,7 +1123,7 @@ const pytestExtra = (a) =>
 function operandInProject(operand, state) {
     const path = operand.replace(/::[\s\S]*$/, '');
     if (path === '' || path.startsWith('@') || /[$`~{\\]/.test(path)) return false;
-    // With ln on this line an operand may have been made or replaced as a link out of the checkout (#246).
+    // With ln, mv or cp on this line an operand may have been made or replaced as a link out of the checkout (#246).
     if (state.linking) return false;
     const base = cwdOf(state);
     if (base === null) return false;
@@ -1167,7 +1167,7 @@ function checkPytest(args, env, state) {
     if (stray !== undefined) {
         return block(
             `Blocked: \`pytest ${stray}\`; test paths must be relative paths inside the project (no .., ~, $, @file, ` +
-                'or absolute paths elsewhere), on a line that does not run ln.'
+                'or absolute paths elsewhere), on a line that does not run ln, mv or cp.'
         );
     }
     return null;
@@ -1790,13 +1790,13 @@ const CDPATH_EXEMPT_TARGET = /^(?:\/|\.\.?(?:\/|$))/;
 // way mentionsCdpath() reads it (quotes, backslashes and `$` removed), and the
 // tokenised words by their base name and each brace form (`/bin/ln`,
 // `$'\x6cn'`, `l{n,}`). A word with too many brace forms to list fails closed,
-// as naming ln.
-const MENTIONS_LN = /(?:^|[^\w.+-])(?:ln|mv|cp)(?:$|[^\w.+-])/;
+// as naming a linker.
+const MENTIONS_LINKER = /(?:^|[^\w.+-])(?:ln|mv|cp)(?:$|[^\w.+-])/;
 
 const LINKERS = new Set(['ln', 'mv', 'cp']);
 
 function mentionsLink(command, segments) {
-    if (MENTIONS_LN.test(command.replace(/\\\n/g, '').replace(/[$"'\\]/g, ''))) return true;
+    if (MENTIONS_LINKER.test(command.replace(/\\\n/g, '').replace(/[$"'\\]/g, ''))) return true;
     return segments.some((words) => words.some((w) => (braceForms(w) ?? ['ln']).some((f) => LINKERS.has(basename(f)))));
 }
 
@@ -1817,7 +1817,7 @@ function cdTarget(args, state) {
     if (target === undefined || target === '-' || base === null || EXPANDING_PATH.test(target)) return null;
     // With CDPATH set on this line the folder depends on its value.
     if (state.cdpath && !CDPATH_EXEMPT_TARGET.test(target)) return null;
-    // With ln on this line the target may have become a link out of the checkout.
+    // With ln, mv or cp on this line the target may have become a link out of the checkout.
     if (state.linking) return null;
     const dir = resolve(base, target);
     // A folder that does not exist yet is made by this line, by ln or any
