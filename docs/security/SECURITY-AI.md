@@ -145,8 +145,9 @@ Git commands that could run a program, or read or write a file:
   arithmetic command or expansion, even one that only reads them. Also refused
   are a nameref to one of them (`declare -n r=HOME`), integer variables
   (`declare`, `typeset` or `local -i`, and plain assignments to them), substring
-  offset and length arithmetic, the legacy `$[ ]` form and the operands of
-  `[[ a -eq b ]]`.
+  offset and length arithmetic, array subscripts (`a[HOME=1]=0`,
+  `${a[HOME=1]}`, associative keys included), the legacy `$[ ]` form and the
+  operands of `[[ a -eq b ]]`.
 - **Directory change:** the hook follows `cd` and `pushd` from the folder the
   session is in, including one an earlier call moved to. The folder counts as
   outside the checkout or unknown after a `cd` or `pushd` it cannot place

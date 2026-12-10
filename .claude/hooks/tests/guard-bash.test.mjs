@@ -517,6 +517,23 @@ const blocked = [
     ['declare -n r=HOME; r=/tmp; git log -p', 'changes where git reads its global config'],
     ['[[ x=HOME=1 -eq 1 ]]; git log -p', 'changes where git reads its global config'],
     ['command -p read HOME <<< 1; git log -p', '`read HOME`'],
+    // && || and parens do not end a [[ ]] test
+    ['[[ 1 && x=HOME=1 -eq 1 ]]; git log -p', 'changes where git reads its global config'],
+    ['[[ -z a || ( 1 -eq "x=HOME=1" ) ]]; git log -p', 'changes where git reads its global config'],
+    ['if [[ a < b &&\n PATH=1 -gt 0 ]]; then git log -1; fi', 'which program runs as git (PATH)'],
+    ['[[ 1 && -v a[HOME=1] ]]; git log -p', 'changes where git reads its global config'],
+    // an integer variable stays one when declare or export assigns it
+    ['declare -i n; declare n=HOME=5; git log -p', 'changes where git reads its global config'],
+    ['declare -i n; export n=HOME=5; git log -p', 'changes where git reads its global config'],
+    ['declare -i n; readonly n+=HOME=5; git log -p', 'changes where git reads its global config'],
+    // an array subscript is arithmetic
+    ['a[HOME=1]=0; git log -p', 'changes where git reads its global config'],
+    ['a[ HOME = 1 ]+=0; git log -p', 'changes where git reads its global config'],
+    ['a=([HOME=1]=0); git log -p', 'changes where git reads its global config'],
+    ['echo ${a[HOME=1]}; git log -p', 'changes where git reads its global config'],
+    ['echo "${#a[PATH=1]}"; git log -1', 'which program runs as git (PATH)'],
+    ["read 'a[HOME=1]' <<< 1; git log -p", 'changes where git reads its global config'],
+    ["printf -v 'a[HOME=1]' 1; git log -p", 'changes where git reads its global config'],
     ['command -p printf -v HOME 1; git log -p', '`printf -v HOME`'],
     // a subscript assigns the variable itself
     ['PATH[0]=planted; git log -1', '`PATH[0]=planted`'],
@@ -1758,7 +1775,13 @@ test('git is not trusted on a line that moves or copies a folder into place (#24
         assert.match(r.stderr, refusal, command);
     }
     // an integer variable that names nothing git reads, and a substring with no arithmetic name
-    for (const command of ['declare -i n=1; git log -p', 'x=abc; echo ${x:0:1} ${x:-HOME}; git log -1']) {
+    for (const command of [
+        'declare -i n=1; git log -p',
+        'x=abc; echo ${x:0:1} ${x:-HOME}; git log -1',
+        'a[0]=1; echo ${a[0]} ${a[@]} ${PATH}; git log -1',
+        '[[ -n $HOME && 1 -eq 1 ]] && git log -1',
+        "[[ 1 -eq 1 ]]; echo 'HOME -eq 1'; git log -1",
+    ]) {
         const r = run(command);
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);
     }

@@ -66,7 +66,8 @@
 //     The same names, and the GIT_CONFIG_* ones, assigned by read, mapfile,
 //     getopts, printf -v, let or a loop variable, or named in an arithmetic
 //     command or expansion (`(( PATH = 1 ))`, `: $(( HOME = 1 ))`, `$[ HOME = 1 ]`,
-//     `${x:HOME=1}`, `[[ x=HOME=1 -eq 1 ]]`, an integer variable's value), or
+//     `${x:HOME=1}`, `a[HOME=1]=0`, `[[ x=HOME=1 -eq 1 ]]`, an integer
+//     variable's value), or
 //     reached through a nameref (`declare -n r=HOME; r=/tmp`).
 //   - git, node, python/pytest, curl/wget, systemctl/service/tailscale or a
 //     shell run through xargs: xargs appends words read at run time
@@ -191,8 +192,8 @@ import {
     ARGUMENT_ONLY_PROGRAMS, braceForms, BUDGET_MS, changesDirectory, CHDIR, closeParen, COMMAND_STRING_SEPARATORS,
     commandNameReader, commandStrings, EXEC_GIT_CONFIG, expandWrapperOptions, extractSubstitutions, FIND_EXEC, firstWord,
     fishScripts, GIT_EXEC_OPTION, GIT_SHORT_UPLOAD_PACK, GIT_UPLOAD_PACK_OPTION, GIT_UPLOAD_PACK_SUBCOMMANDS, isAssignment,
-    KEYWORDS, MAX_UNLISTED_INNER, OverBudget, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv,
-    SAFE_ENV, SHELLS, spend, startBudget, tokenize, unquoted, walkExpanded, WATCHED_ENV, WRAPPERS, wrapperTarget,
+    KEYWORDS, MAX_UNLISTED_INNER, OverBudget, readAnsiC, REFUSED_GIT_OPTION, RISKY_GIT_CONFIG, riskyEnv,
+    SAFE_ENV, SHELLS, skipComment, spend, startBudget, tokenize, unquoted, walkExpanded, WATCHED_ENV, WRAPPERS, wrapperTarget,
 } from './shell-reader.mjs';
 
 // Re-exported for the tests and tools that import them from the guard.
@@ -558,6 +559,102 @@ function checkIntegerValue(value, what) {
     return checkArithmetic(value, what);
 }
 
+// An indexed array's subscript is arithmetic: `a[HOME=1]=0`, `a=([HOME=1]=0)` and
+// `${a[HOME=1]}` assign HOME. The hook cannot tell an associative array apart.
+const SUBSCRIPT_EXPANSION = /\$\{[!#]?[A-Za-z_][A-Za-z0-9_]*\[/y;
+const SUBSCRIPT_ASSIGNMENT = /(?:[A-Za-z_][A-Za-z0-9_]*)?\[/y;
+
+/** The refusal for the subscript of a name a builtin is given (`read 'a[HOME=1]'`), or null. */
+function checkSubscript(word, what) {
+    const m = /^[A-Za-z_][A-Za-z0-9_]*\[([\s\S]*)\]/.exec(word);
+    return m ? checkArithmetic(m[1], what) : null;
+}
+
+/**
+ * The words of a `[[ ]]` test whose text starts at `i`, quotes removed, up to its `]]`.
+ * `&&`, `||`, parens and newlines separate words here and do not end the test.
+ */
+function testWords(text, i) {
+    const words = [];
+    let word = null;
+    let quote = null;
+    let braces = 0;
+    const append = (s) => {
+        word = (word ?? '') + s;
+    };
+    while (i <= text.length) {
+        const c = text[i];
+        if (c === '\\' && text[i + 1] === '\n') {
+            i += 2;
+        } else if (quote === "'") {
+            if (c === "'") quote = null;
+            else append(c ?? '');
+            i++;
+        } else if (c === '\\') {
+            append(text[i + 1] ?? '');
+            i += 2;
+        } else if (c === '$' && text[i + 1] === '(') {
+            // analysed as a substitution or an arithmetic expansion of its own
+            append('$()');
+            i = closeParen(text, i + 2);
+        } else if (quote === '"') {
+            if (c === '"') quote = null;
+            else append(c ?? '');
+            i++;
+        } else if (c === "'" || c === '"') {
+            quote = c;
+            append('');
+            i++;
+        } else if (c === '$' && text[i + 1] === "'") {
+            const { text: decoded, next } = readAnsiC(text, i + 2);
+            append(decoded);
+            i = next;
+        } else if (c === '#' && word === null) {
+            i = skipComment(text, i);
+        } else if (c === undefined || (braces === 0 && ' \t\n;&|()<>'.includes(c))) {
+            if (word === ']]') break;
+            if (word !== null) words.push(word);
+            word = null;
+            i++;
+        } else {
+            if (c === '$' && text[i + 1] === '{') braces++;
+            else if (c === '}' && braces > 0) braces--;
+            append(c);
+            i++;
+        }
+    }
+    return words;
+}
+
+// Both sides of a `[[ ]]` number comparison are arithmetic: `[[ x=HOME=1 -eq 1 ]]` sets
+// HOME, and so does the subscript in `[[ -v a[HOME=1] ]]`. The reader ends a segment at
+// `&&`, `||` and parens, so the test is read here on the command line.
+function checkTests(input) {
+    const tests = [];
+    walkExpanded(input, (text, i, inDouble) => {
+        if (inDouble || text[i] !== '[' || text[i + 1] !== '[') return undefined;
+        if (i > 0 && !' \t\n;&|()<>'.includes(text[i - 1])) return undefined;
+        if (!/^(?:[ \t\n(]|\\\n)/.test(text.slice(i + 2, i + 4))) return undefined;
+        spend();
+        tests.push(testWords(text, i + 2));
+        return undefined;
+    });
+    for (const words of tests) {
+        for (let k = 0; k < words.length; k++) {
+            if (words[k] === '-v') {
+                const r = checkSubscript(words[k + 1] ?? '', `[[ -v ${words[k + 1]} ]]`);
+                if (r) return r;
+            }
+            if (!/^-(?:eq|ne|lt|le|gt|ge)$/.test(words[k])) continue;
+            for (const side of [words[k - 1], words[k + 1]]) {
+                const r = side === undefined ? null : checkArithmetic(side, `[[ ${side} ${words[k]} ]]`);
+                if (r) return r;
+            }
+        }
+    }
+    return null;
+}
+
 // `(( PATH = 1 ))` and `: $(( HOME = 1 ))` assign as `let PATH=1` does. The
 // reader splits the parens off and leaves the plain words `PATH = 1`, so the
 // expressions are found here on the command line. Single-quoted text, comments
@@ -575,8 +672,21 @@ function arithmeticExpressions(input) {
             found.push(text.slice(i + 2, closeDelimiter(text, i + 2, '[', ']')));
             return undefined;
         }
+        // `a[HOME=1]=0`, `a[HOME=1]+=0` and `a=([HOME=1]=0)`
+        if (!inDouble && (i === 0 || ' \t\n;&|()<>'.includes(text[i - 1]))) {
+            SUBSCRIPT_ASSIGNMENT.lastIndex = i;
+            const m = SUBSCRIPT_ASSIGNMENT.exec(text);
+            if (m) {
+                const end = closeDelimiter(text, i + m[0].length, '[', ']');
+                if (/^\]\+?=/.test(text.slice(end, end + 3))) found.push(text.slice(i + m[0].length, end));
+            }
+        }
         // `${x:HOME=1}` and `${x:0:HOME=1}`: a substring offset and length are arithmetic
         if (text[i] === '$' && text[i + 1] === '{') {
+            // `${a[HOME=1]}`
+            SUBSCRIPT_EXPANSION.lastIndex = i;
+            const s = SUBSCRIPT_EXPANSION.exec(text);
+            if (s) found.push(text.slice(i + s[0].length, closeDelimiter(text, i + s[0].length, '[', ']')));
             SUBSTRING_EXPANSION.lastIndex = i;
             const m = SUBSTRING_EXPANSION.exec(text);
             if (m) found.push(text.slice(i + m[0].length, closeDelimiter(text, i + 2, '{', '}')));
@@ -2184,13 +2294,24 @@ function checkSegment(words, state) {
     const env = { ...(state.exportedEnv ?? {}), ...inlineEnv };
 
     // An integer variable's value is arithmetic: `declare -i n=HOME=1` sets HOME. Its
-    // later plain assignments are arithmetic too, so its name is remembered for them.
-    if ((cmd === 'declare' || cmd === 'typeset' || cmd === 'local') && args.some((a) => /^-[a-zA-Z]*i/.test(a))) {
+    // later assignments are arithmetic too (`n=...`, `declare n=...`, `export n=...`),
+    // so its name is remembered for them.
+    if (cmd === 'declare' || cmd === 'typeset' || cmd === 'local' || cmd === 'readonly' || cmd === 'export') {
+        const makesInteger = cmd !== 'export' && args.some((a) => /^-[a-zA-Z]*i/.test(a));
         for (const a of args.filter((x) => !x.startsWith('-'))) {
-            const eq = a.indexOf('=');
-            (state.integers ??= new Set()).add(assignedName(a) ?? a);
-            if (eq === -1) continue;
-            const r = checkIntegerValue(a.slice(eq + 1), `${cmd} -i ${a}`);
+            const name = assignedName(a) ?? a;
+            if (makesInteger) (state.integers ??= new Set()).add(name);
+            if (!a.includes('=') || !state.integers?.has(name)) continue;
+            const r = checkIntegerValue(a.slice(a.indexOf('=') + 1), `${cmd} ${a}`);
+            if (r) return r;
+        }
+    }
+    // A builtin that takes a variable name takes a subscript with it, quoted or not.
+    if (['declare', 'typeset', 'local', 'readonly', 'export', 'read', 'unset', 'printf', 'getopts', 'wait'].includes(cmd)) {
+        // printf's name is the value of -v; its other words are text
+        const names = cmd !== 'printf' ? args : args[0] === '-v' ? [args[1] ?? ''] : args[0]?.startsWith('-v') ? [args[0].slice(2)] : [];
+        for (const a of names) {
+            const r = checkSubscript(a, `${cmd} ${a}`);
             if (r) return r;
         }
     }
@@ -2282,16 +2403,6 @@ function checkSegment(words, state) {
     // A loop with no name tests the text "undefined", which is not one of the names.
     if ((cmd === 'for' || cmd === 'select') && CONFIG_REACH_ENV.test(args[0])) {
         return blockConfigReach(`${cmd} ${args[0]}`);
-    }
-    // Both sides of a `[[ ]]` number comparison are arithmetic: `[[ x=HOME=1 -eq 1 ]]` sets HOME.
-    if (cmd === '[[') {
-        for (let k = 0; k < args.length; k++) {
-            if (!/^-(?:eq|ne|lt|le|gt|ge)$/.test(args[k])) continue;
-            for (const side of [args[k - 1], args[k + 1]]) {
-                const r = side === undefined ? null : checkArithmetic(side, `[[ ${side} ${args[k]} ]]`);
-                if (r) return r;
-            }
-        }
     }
     if (cmd === 'let') {
         const expr = args.find((a) => a.includes('GIT_CONFIG') || a.includes('$'));
@@ -2538,6 +2649,8 @@ export function checkCommand(command, state = {}) {
         const r = checkArithmetic(expr, `((${expr}`);
         if (r) return r;
     }
+    const test = checkTests(command);
+    if (test) return test;
     const substitutions = extractSubstitutions(command);
     for (const sub of substitutions) {
         const r = checkCommand(sub, state);
