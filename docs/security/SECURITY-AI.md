@@ -113,7 +113,8 @@ Git commands that could run a program, or read or write a file:
   `clone`, `ls-remote` or `archive` run a named program are refused too.
 - **Plain-file read:** `git diff` can print any path as a plain file, with no
   option at all. Refused: `--no-index`; an operand outside the checkout, written
-  absolute, with `..` or starting with `~`, `$HOME` or `${HOME}`; and an operand naming a file that
+  absolute, with `..` or starting with `~`, `$HOME`, `$PWD`, `$OLDPWD` or
+  `$TMPDIR` (braced forms too); and an operand naming a file that
   can hold secrets (`.env`, `.env.*`, `.netrc`, `*.pem`, `*.key` and SSH private
   keys such as `id_ed25519`).
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
@@ -148,10 +149,11 @@ Git commands that could run a program, or read or write a file:
   (`exec {HOME}>x`, `: {PATH}<<<x`) or its subscript. A nameref to one of them
   (`declare -n r=HOME`) is refused too.
 - **Integer variables:** a name given `-i` by `declare`, `typeset` or `local`
-  anywhere on the line turns every assignment to it on that line into
-  arithmetic (`declare -i n; n=HOME=5`), so its value is read the same way,
-  and one holding `$` or a backtick, or an empty one, is refused because the
-  hook cannot read it.
+  anywhere on the line has each `name=value` word for it on that line read as
+  arithmetic (`declare -i n; n=HOME=5`), and a value holding `$` or a
+  backtick, or an empty one, is refused because the hook cannot read it. Bash
+  evaluates values given by `for`, `read` or `printf -v` too, but the hook does
+  not read those.
 - **Directory change:** the hook follows `cd` and `pushd` from the folder the
   session is in, including one an earlier call moved to. The folder counts as
   outside the checkout or unknown after a `cd` or `pushd` it cannot place
@@ -172,8 +174,8 @@ Git commands that could run a program, or read or write a file:
   operands; pytest and relative container mounts are refused after such a move
   too. On a line that mentions `ln`, `mv` or `cp`, a `git -C` folder is not
   followed either (so `git -C t log` is refused), and pytest may not name a
-  test path (`ln -s /tmp t; pytest t`). `git diff` may not name a path starting
-  with `$HOME`, `$PWD`, `$OLDPWD` or `$TMPDIR`. So are `git log` and `git show` from a shell or wrapper that has left
+  test path (`ln -s /tmp t; pytest t`). `git log` and `git show` are refused
+  from a shell or wrapper that has left
   the checkout, unless `git -C` brings git back inside. `systemd-run`, `flatpak-spawn` or `bwrap` in
   front of a command the hook checks is refused whatever their arguments, and so
   is a command string one of their arguments carries (`script -qc '...'`,

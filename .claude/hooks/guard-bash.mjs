@@ -500,7 +500,12 @@ function blockSettingsEnvRemoval(what) {
 // (`NAME=`, `NAME+=`, `NAME[i]=`), or null when the word assigns nothing.
 function assignedName(word) {
     const eq = word.indexOf('=');
-    return eq === -1 ? null : word.slice(0, eq).replace(/(?:\[.*\])?\+?$/, '');
+    if (eq === -1) return null;
+    let name = word.slice(0, eq);
+    if (name.endsWith('+')) name = name.slice(0, -1);
+    // no regexp for the subscript: it backtracks quadratically on a long run of `[`
+    const open = name.endsWith(']') ? name.indexOf('[') : -1;
+    return open === -1 ? name : name.slice(0, open);
 }
 
 function blockSettingsEnvOverwrite(what) {
@@ -533,6 +538,8 @@ const ARITHMETIC_NAME = /(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*/g;
 
 /** The refusal for the first name in an arithmetic expression that git reads (assigned or only read), or null. */
 function checkArithmetic(expr, what) {
+    // nested `$[` and `${x:` give overlapping expressions, each scanned in full
+    spend();
     for (const name of expr.match(ARITHMETIC_NAME) ?? []) {
         if (name.includes('GIT_CONFIG')) return blockSettingsEnvOverwrite(what);
         if (CONFIG_REACH_ENV.test(name)) return blockConfigReach(what);
@@ -620,7 +627,7 @@ function namesSecretFile(word) {
 
 /** The folder git runs in after its `-C` options, or null when this hook cannot tell. */
 function gitDirectory(chdirs, state) {
-    // With ln on this line a `-C` folder may have become a link out of the checkout (#246).
+    // With ln, mv or cp on this line a `-C` folder may have become a link out of the checkout (#246).
     if (state.linking && chdirs.length > 0) return null;
     let dir = cwdOf(state);
     for (const value of chdirs) {
@@ -679,7 +686,8 @@ function checkGitDiff(rest, chdirs, state) {
                 return block(
                     `Blocked: \`git diff\` naming \`${word}\`, a path outside the checkout or one read from a folder ` +
                         'this hook cannot place inside it; git diffs such paths as plain files. Run git diff from the ' +
-                        'checkout and name files inside it.'
+                        'checkout and name files inside it.' +
+                        (state.linking ? ' This line mentions ln, mv or cp, which can make a folder a link out: run those in a separate call.' : '')
                 );
             }
         }
@@ -798,7 +806,8 @@ function checkGitHistory(sub, chdirs, state) {
         `Blocked: \`git ${sub}\` run from a folder outside the checkout, or one this hook cannot place inside it ` +
             '(a cd, pushd or wrapper on this line, or a cd from an earlier call); git reads that folder\'s repository ' +
             'and configuration, which can make it run a program. Change back to the checkout by its full path as a ' +
-            'call of its own, then run git.'
+            'call of its own, then run git.' +
+            (state.linking ? ' This line mentions ln, mv or cp, which can make a folder a link out: run those in a separate call.' : '')
     );
 }
 
@@ -1134,7 +1143,7 @@ const pytestExtra = (a) =>
 function operandInProject(operand, state) {
     const path = operand.replace(/::[\s\S]*$/, '');
     if (path === '' || path.startsWith('@') || /[$`~{\\]/.test(path)) return false;
-    // With ln on this line an operand may have been made or replaced as a link out of the checkout (#246).
+    // With ln, mv or cp on this line an operand may have been made or replaced as a link out of the checkout (#246).
     if (state.linking) return false;
     const base = cwdOf(state);
     if (base === null) return false;
@@ -1178,7 +1187,7 @@ function checkPytest(args, env, state) {
     if (stray !== undefined) {
         return block(
             `Blocked: \`pytest ${stray}\`; test paths must be relative paths inside the project (no .., ~, $, @file, ` +
-                'or absolute paths elsewhere), on a line that does not run ln.'
+                'or absolute paths elsewhere), on a line that does not mention ln, mv or cp.'
         );
     }
     return null;
@@ -1825,7 +1834,7 @@ function cdTarget(args, state) {
     if (target === undefined || target === '-' || base === null || EXPANDING_PATH.test(target)) return null;
     // With CDPATH set on this line the folder depends on its value.
     if (state.cdpath && !CDPATH_EXEMPT_TARGET.test(target)) return null;
-    // With ln on this line the target may have become a link out of the checkout.
+    // With ln, mv or cp on this line the target may have become a link out of the checkout.
     if (state.linking) return null;
     const dir = resolve(base, target);
     // A folder that does not exist yet is made by this line, by ln or any
@@ -2494,8 +2503,9 @@ const MISREAD_ANSI_C = /\$'(?:[^'\\]|\\[^'c]|\\c[^'\\])*(?:\\'|\\c['\\])/;
 
 // Every value given to an integer variable (`declare -i n`) is arithmetic, so
 // `declare -i n=HOME=1` and `declare -i n; n=HOME=5` assign HOME. The names are
-// collected from the whole line first and every assignment to one is read,
-// wherever it stands, so the order the line runs in does not matter.
+// collected from the whole line first and every `name=value` word for one is
+// read, wherever it stands, so the order the line runs in does not matter. A
+// value given by `for`, `read` or `printf -v` is not read (#251, #253).
 function integerNames(segments) {
     const names = new Set();
     for (const words of segments) {

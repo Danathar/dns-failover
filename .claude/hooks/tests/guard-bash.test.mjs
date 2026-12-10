@@ -1794,6 +1794,22 @@ test('a line of unclosed $[ is refused within the time budget', () => {
     assert.ok(Date.now() - started < 12000);
 });
 
+test('long words and nested openers do not outrun the time budget (#249)', () => {
+    for (const command of [`echo ${'['.repeat(200000)}=1`, `echo ${'$['.repeat(6000)}${'a '.repeat(150000)}`]) {
+        const started = Date.now();
+        run(command);
+        assert.ok(Date.now() - started < 12000, command.slice(0, 20));
+    }
+});
+
+test('a refusal caused by mv or cp names them (#249)', () => {
+    for (const command of ['cp a b && python3 -m pytest tests/unit', 'cp a b && git -C . log -1', 'cp a b && git -C . diff -- x README.md']) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, /ln, mv or cp/);
+    }
+});
+
 test('every refusal carries the repository guidance', () => {
     const r = run('python3 monitor.py --dry-run');
     assert.equal(r.status, 2);
