@@ -541,6 +541,8 @@ function checkArithmetic(expr, what) {
 
 // The text up to the bracket that closes the one opened just before `j`, or the end of the text.
 function closeDelimiter(text, j, open, close) {
+    // each call can scan to the end of the text, and a line can hold many unclosed brackets
+    spend();
     let depth = 1;
     for (; j < text.length; j++) {
         if (text[j] === open) depth++;
@@ -549,14 +551,52 @@ function closeDelimiter(text, j, open, close) {
     return text.length;
 }
 
-// `${name:offset}` and `${name:offset:length}`, up to the start of the offset. `:-`, `:=`,
-// `:+` and `:?` are default-value forms whose word is not arithmetic.
-const SUBSTRING_EXPANSION = /\$\{[!#]?(?:[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?|[@*0-9]):(?![-=+?])/y;
+// The `${` and parameter of an expansion: a name, a positional or a special parameter,
+// with an optional `!` or `#` in front (`${#:1}` and `${!:1}` take it as the parameter).
+const EXPANDED_PARAMETER = /\$\{(?:[!#](?=[A-Za-z0-9_@*?$#!-]))?(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*?$#!-])/y;
 
-/** The refusal for an arithmetic value that names a variable git reads, or holds a `$` or backtick this hook cannot expand. */
+/**
+ * Where the offset of `${name:offset}` or `${name:offset:length}` starts, for the `${` at `i`,
+ * or null. `:-`, `:=`, `:+` and `:?` are default-value forms whose word is not arithmetic.
+ */
+function substringOffset(text, i) {
+    EXPANDED_PARAMETER.lastIndex = i;
+    if (!EXPANDED_PARAMETER.test(text)) return null;
+    let j = EXPANDED_PARAMETER.lastIndex;
+    // the subscript may hold brackets of its own: `${x[y[0]]:1}`
+    if (text[j] === '[') j = closeDelimiter(text, j + 1, '[', ']') + 1;
+    return text[j] === ':' && !'-=+?'.includes(text[j + 1]) ? j + 1 : null;
+}
+
+// Every assignment to an integer variable (`declare -i`) is arithmetic, so one whose value
+// this hook cannot read is refused: it can assign HOME or PATH.
+function blockIntegerValue(what) {
+    return block(
+        `Blocked: \`${what}\` gives an integer variable (\`declare -i\`) a value this hook cannot read, and bash ` +
+            'evaluates it as arithmetic, which can assign any variable. Use a variable without -i, or another name.'
+    );
+}
+
+/** The refusal for a value assigned to an integer variable, or null. An empty one may open a `(...)` list. */
 function checkIntegerValue(value, what) {
-    if (/[$`]/.test(value)) return blockConfigReach(what);
+    if (value === '' || /[$`]/.test(value)) return blockIntegerValue(what);
     return checkArithmetic(value, what);
+}
+
+// The variables a builtin writes with a value that is not read here, an unnamed default included.
+function builtinTargets(cmd, args) {
+    if (cmd === 'printf') {
+        if (!args[0]?.startsWith('-v')) return [];
+        return [args[0] === '-v' ? (args[1] ?? '') : args[0].slice(2)];
+    }
+    if (cmd === 'for') return args.slice(0, 1);
+    if (cmd === 'select') return [...args.slice(0, 1), 'REPLY'];
+    // `read -aNAME` and `wait -pNAME` attach the name to the option
+    const names = args.map((a) => a.replace(/^-[a-zA-Z]*?[ap](?=.)/, ''));
+    if (cmd === 'read') return [...names, 'REPLY'];
+    if (cmd === 'mapfile' || cmd === 'readarray') return [...names, 'MAPFILE'];
+    if (cmd === 'getopts') return [...names, 'OPTARG'];
+    return cmd === 'wait' ? names : [];
 }
 
 // An indexed array's subscript is arithmetic: `a[HOME=1]=0`, `a=([HOME=1]=0)` and
@@ -572,13 +612,16 @@ function checkSubscript(word, what) {
 
 /**
  * The words of a `[[ ]]` test whose text starts at `i`, quotes removed, up to its `]]`.
- * `&&`, `||`, parens and newlines separate words here and do not end the test.
+ * `&&`, `||`, parens and newlines separate words here and do not end the test. Only a
+ * `]]` that is unquoted, unescaped and outside parentheses does (`=~ (]])` goes on).
  */
 function testWords(text, i) {
     const words = [];
     let word = null;
     let quote = null;
     let braces = 0;
+    let parens = 0;
+    let literal = false; // the word holds a quote or escape, so it is not the closing `]]`
     const append = (s) => {
         word = (word ?? '') + s;
     };
@@ -592,6 +635,7 @@ function testWords(text, i) {
             i++;
         } else if (c === '\\') {
             append(text[i + 1] ?? '');
+            literal = true;
             i += 2;
         } else if (c === '$' && text[i + 1] === '(') {
             // analysed as a substitution or an arithmetic expansion of its own
@@ -601,20 +645,34 @@ function testWords(text, i) {
             if (c === '"') quote = null;
             else append(c ?? '');
             i++;
+        } else if (quote === '`') {
+            if (c === '`') quote = null;
+            append(c ?? '');
+            i++;
         } else if (c === "'" || c === '"') {
             quote = c;
+            literal = true;
             append('');
+            i++;
+        } else if (c === '`') {
+            quote = c;
+            literal = true;
+            append(c);
             i++;
         } else if (c === '$' && text[i + 1] === "'") {
             const { text: decoded, next } = readAnsiC(text, i + 2);
             append(decoded);
+            literal = true;
             i = next;
         } else if (c === '#' && word === null) {
             i = skipComment(text, i);
         } else if (c === undefined || (braces === 0 && ' \t\n;&|()<>'.includes(c))) {
-            if (word === ']]') break;
+            if (word === ']]' && !literal && parens <= 0) break;
             if (word !== null) words.push(word);
             word = null;
+            literal = false;
+            if (c === '(') parens++;
+            else if (c === ')') parens--;
             i++;
         } else {
             if (c === '$' && text[i + 1] === '{') braces++;
@@ -687,9 +745,8 @@ function arithmeticExpressions(input) {
             SUBSCRIPT_EXPANSION.lastIndex = i;
             const s = SUBSCRIPT_EXPANSION.exec(text);
             if (s) found.push(text.slice(i + s[0].length, closeDelimiter(text, i + s[0].length, '[', ']')));
-            SUBSTRING_EXPANSION.lastIndex = i;
-            const m = SUBSTRING_EXPANSION.exec(text);
-            if (m) found.push(text.slice(i + m[0].length, closeDelimiter(text, i + 2, '{', '}')));
+            const offset = substringOffset(text, i);
+            if (offset !== null) found.push(text.slice(offset, closeDelimiter(text, i + 2, '{', '}')));
             return undefined;
         }
         if (text[i] !== '(' || text[i + 1] !== '(' || (inDouble && text[i - 1] !== '$')) return undefined;
@@ -2104,19 +2161,24 @@ function checkSegment(words, state) {
             if (isAssignment(w[0])) {
                 const eq = w[0].indexOf('=');
                 inlineEnv[w[0].slice(0, eq)] = w[0].slice(eq + 1);
+                // `declare -i n; n=HOME=5`: a plain assignment to an integer variable is arithmetic.
+                if (state.integers?.has(w[0].slice(0, eq).replace(/\+$/, ''))) {
+                    const r = checkIntegerValue(w[0].slice(eq + 1), w[0]);
+                    if (r) return r;
+                }
             }
             // `function NAME { CMD; }`: the body follows the name. `coproc NAME { CMD; }`
             // names a compound command; `coproc CMD` runs CMD.
             if (w[0] === 'function' || (w[0] === 'coproc' && w[2] === '{')) w.shift();
             w.shift();
         }
-        // `declare -i n; n=HOME=5`: a plain assignment to an integer variable is arithmetic.
-        if (state.integers) {
-            for (const [key, value] of Object.entries(inlineEnv)) {
-                if (!state.integers.has(key.replace(/\+$/, ''))) continue;
-                const r = checkIntegerValue(value, `${key}=${value}`);
-                if (r) return r;
-            }
+        // `declare -ai a; a[0]=HOME=1`: so is one to an element, and any assignment after it.
+        for (let k = 0; state.integers && k < w.length; k++) {
+            const m = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[[\s\S]*?\])?\+?=([\s\S]*)$/.exec(w[k]);
+            if (!m) break;
+            if (!state.integers.has(m[1])) continue;
+            const r = checkIntegerValue(m[2], w[k]);
+            if (r) return r;
         }
         // `GIT_CONFIG_COUNT[0]=0` is an assignment too (isAssignment() reads no subscript).
         if (w.length && /^\w*GIT_CONFIG\w*\[[^=]*\]\+?=/.test(w[0])) return blockSettingsEnvOverwrite(w[0]);
@@ -2314,6 +2376,19 @@ function checkSegment(words, state) {
             const r = checkSubscript(a, `${cmd} ${a}`);
             if (r) return r;
         }
+    }
+    // `test -v 'a[HOME=1]'` and `[ -v 'a[HOME=1]' ]` evaluate the subscript.
+    if (cmd === 'test' || cmd === '[') {
+        for (let k = 0; k < args.length; k++) {
+            if (args[k] !== '-v') continue;
+            const r = checkSubscript(args[k + 1] ?? '', `${cmd} -v ${args[k + 1]}`);
+            if (r) return r;
+        }
+    }
+    // `read n`, `printf -v n` and `for n in` assign an integer variable too.
+    if (state.integers) {
+        const target = builtinTargets(cmd, args).find((a) => state.integers.has(a.replace(/\[[\s\S]*$/, '')));
+        if (target !== undefined) return blockIntegerValue(`${cmd} ${target}`);
     }
     // A nameref (`declare -n r=GIT_CONFIG_COUNT`) makes a later `unset r`
     // remove the variable it points to, and `unset r` itself looks harmless.

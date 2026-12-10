@@ -535,6 +535,38 @@ const blocked = [
     ["read 'a[HOME=1]' <<< 1; git log -p", 'changes where git reads its global config'],
     ["printf -v 'a[HOME=1]' 1; git log -p", 'changes where git reads its global config'],
     ['command -p printf -v HOME 1; git log -p', '`printf -v HOME`'],
+    // an integer variable is also assigned by an element, a list, a builtin or a loop
+    ['declare -i n; read n <<< HOME=5; git log -p', 'gives an integer variable'],
+    ['declare -i n; read -r n < f; git log -p', 'gives an integer variable'],
+    ['declare -ai n; read -an <<< HOME=5; git log -p', 'gives an integer variable'],
+    ['declare -i REPLY; read <<< HOME=5; git log -p', 'gives an integer variable'],
+    ['declare -i n; printf -v n HOME=5; git log -p', 'gives an integer variable'],
+    ['declare -i n; for n in HOME=5; do :; done; git log -p', 'gives an integer variable'],
+    ['declare -ai a; mapfile a <<< HOME=5; git log -p', 'gives an integer variable'],
+    ['declare -i n; getopts a n -a; git log -p', 'gives an integer variable'],
+    ['declare -ai a; a[0]=HOME=1; git log -p', 'changes where git reads its global config'],
+    ['declare -ai a; b[0]=1 a[1]+=HOME=1; git log -p', 'changes where git reads its global config'],
+    ['declare -i n; n=HOME=5 n=1; git log -p', 'changes where git reads its global config'],
+    ['declare -ai a=(x=HOME=1); git log -p', 'gives an integer variable'],
+    ['declare -ai a; a=(0 x=HOME=1); git log -p', 'gives an integer variable'],
+    ['declare -i n=0; n=$((n+1))', 'gives an integer variable'],
+    ["test -v 'a[HOME=1]'; git log -p", 'changes where git reads its global config'],
+    ["[ ! -v 'a[HOME=1]' ]; git log -p", 'changes where git reads its global config'],
+    // a quoted, escaped or parenthesised ]] does not end a [[ ]] test
+    ["[[ -n ']]' && x=HOME=1 -eq 1 ]]; git log -p", 'changes where git reads its global config'],
+    ['[[ -n "]]" && x=HOME=1 -eq 1 ]]; git log -p', 'changes where git reads its global config'],
+    ["[[ -n $']]' && x=HOME=1 -eq 1 ]]; git log -p", 'changes where git reads its global config'],
+    ['[[ -n \\]\\] && x=HOME=1 -eq 1 ]]; git log -p', 'changes where git reads its global config'],
+    ['[[ a =~ (]]) || x=HOME=1 -eq 1 ]]; git log -p', 'changes where git reads its global config'],
+    ['[[ -n `echo ]] ` && x=HOME=1 -eq 1 ]]; git log -p', 'changes where git reads its global config'],
+    // a substring of a special parameter or of an element with a nested subscript
+    [': ${?:HOME=1}; git log -p', 'changes where git reads its global config'],
+    [': ${$:HOME=1}; git log -p', 'changes where git reads its global config'],
+    [': ${#:HOME=1}; git log -p', 'changes where git reads its global config'],
+    [': ${-:HOME=1}; git log -p', 'changes where git reads its global config'],
+    [': ${!:HOME=1}; git log -p', 'changes where git reads its global config'],
+    [': ${10:HOME=1}; git log -p', 'changes where git reads its global config'],
+    [': ${x[y[0]]:HOME=1}; git log -p', 'changes where git reads its global config'],
     // a subscript assigns the variable itself
     ['PATH[0]=planted; git log -1', '`PATH[0]=planted`'],
     ['HOME[0]+=/planted; git log -p', 'changes where git reads its global config'],
@@ -1781,10 +1813,21 @@ test('git is not trusted on a line that moves or copies a folder into place (#24
         'a[0]=1; echo ${a[0]} ${a[@]} ${PATH}; git log -1',
         '[[ -n $HOME && 1 -eq 1 ]] && git log -1',
         "[[ 1 -eq 1 ]]; echo 'HOME -eq 1'; git log -1",
+        "([[ -n ']]' ]]); echo 'HOME -eq 1'; git log -1",
+        ': ${?:-HOME} ${#:-PATH} ${x[y[0]]:1}; git log -1',
+        'declare -i n=1; read m; for k in a; do :; done; n+=2; test -v m; git log -1',
     ]) {
         const r = run(command);
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);
     }
+});
+
+test('a line of unclosed brackets is refused within the time budget', () => {
+    const started = Date.now();
+    const r = run('$['.repeat(200000));
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /could not finish checking/);
+    assert.ok(Date.now() - started < 12000);
 });
 
 test('every refusal carries the repository guidance', () => {
