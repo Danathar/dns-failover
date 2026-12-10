@@ -152,7 +152,9 @@ Git commands that could run a program, or read or write a file:
   cannot read, whatever the value would name: one holding `$` or a backtick (so
   `declare -i n=0; n=$((n+1))` is refused), an empty one or a `(...)` list, or
   one from `read`, `mapfile`, `readarray`, `getopts`, `printf -v`, `wait -p` or
-  a `for` or `select` loop. The name counts as an integer for the rest of the
+  a `for` or `select` loop. `${n=word}` and `${n:=word}` are assignments too.
+  Bash's own `HISTCMD`, `MAILCHECK`, `OPTIND`, `RANDOM`, `SECONDS` and
+  `SRANDOM` always count as integer variables. The name counts as an integer for the rest of the
   command line, even after the function that declared it `local` has ended.
 - **Directory change:** the hook follows `cd` and `pushd` from the folder the
   session is in, including one an earlier call moved to. The folder counts as

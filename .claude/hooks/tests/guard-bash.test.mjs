@@ -550,6 +550,20 @@ const blocked = [
     ['declare -ai a=(x=HOME=1); git log -p', 'gives an integer variable'],
     ['declare -ai a; a=(0 x=HOME=1); git log -p', 'gives an integer variable'],
     ['declare -i n=0; n=$((n+1))', 'gives an integer variable'],
+    // `${n:=word}` and `${n=word}` assign too
+    ['declare -i n; : ${n:=HOME=5}; git log -p', 'changes where git reads'],
+    ['declare -i n; : "${n=HOME=5}"; git log -p', 'changes where git reads'],
+    ['declare -ai a; : ${a[0]:=H"O"ME=5}; git log -p', 'changes where git reads'],
+    ['declare -i n; r=n; : ${!r:=HOME=5}; git log -p', 'changes where git reads'],
+    ['declare -i n; : ${n:=$v}; git log -p', 'gives an integer variable'],
+    // bash's own integer variables need no declare
+    ['OPTIND=HOME=5; git log -p', 'changes where git reads'],
+    ['RANDOM=HOME=5; git log -p', 'changes where git reads'],
+    ['SRANDOM=HOME=5; git log -p', 'changes where git reads'],
+    ['HISTCMD=HOME=5; git log -p', 'changes where git reads'],
+    ['MAILCHECK=HOME=5; git log -p', 'changes where git reads'],
+    [': $SECONDS; SECONDS=HOME=5; git log -p', 'changes where git reads'],
+    [': ${OPTIND:=HOME=5}; git log -p', 'changes where git reads'],
     // the name holds inside a substitution, after eval and through a nameref
     ['declare -i n; x=$(n=HOME=5; git log -p)', 'changes where git reads'],
     ['eval "declare -i n"; n=HOME=5; git log -p', 'changes where git reads'],
@@ -1830,6 +1844,7 @@ test('git is not trusted on a line that moves or copies a folder into place (#24
         "([[ -n ']]' ]]); echo 'HOME -eq 1'; git log -1",
         ': ${?:-HOME} ${#:-PATH} ${x[y[0]]:1}; git log -1',
         'declare -i n=1; read m; for k in a; do :; done; n+=2; test -v m; git log -1',
+        'OPTIND=1; RANDOM=42; : ${x:=HOME} ${n:-HOME}; git log -1',
     ]) {
         const r = run(command);
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);
@@ -1842,6 +1857,15 @@ test('a line of unclosed brackets is refused within the time budget', () => {
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /could not finish checking/);
     assert.ok(Date.now() - started < 12000);
+});
+
+test('a line of unclosed [[ tests is refused without running out of memory', () => {
+    const r = spawnSync(process.execPath, ['--max-old-space-size=512', HOOK], {
+        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: '[[ '.repeat(20000) } }),
+        encoding: 'utf8',
+    });
+    assert.equal(r.status, 2, `${r.signal}: ${r.stderr.slice(0, 500)}`);
+    assert.match(r.stderr, /could not finish checking/);
 });
 
 test('every refusal carries the repository guidance', () => {

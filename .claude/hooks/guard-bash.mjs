@@ -627,6 +627,8 @@ function testWords(text, i) {
         word = (word ?? '') + s;
     };
     while (i <= text.length) {
+        // an unclosed `[[` is read to the end of the text, and a line can hold many
+        spend();
         const c = text[i];
         if (c === '\\' && text[i + 1] === '\n') {
             i += 2;
@@ -689,29 +691,58 @@ function testWords(text, i) {
 // HOME, and so does the subscript in `[[ -v a[HOME=1] ]]`. The reader ends a segment at
 // `&&`, `||` and parens, so the test is read here on the command line.
 function checkTests(input) {
-    const tests = [];
+    // Each test is checked as it is found: keeping the words of many unclosed `[[`
+    // can run the hook out of memory, and Claude Code then runs the command.
+    let refusal = null;
     walkExpanded(input, (text, i, inDouble) => {
+        if (refusal) return text.length;
         if (inDouble || text[i] !== '[' || text[i + 1] !== '[') return undefined;
         if (i > 0 && !' \t\n;&|()<>'.includes(text[i - 1])) return undefined;
         if (!/^(?:[ \t\n(]|\\\n)/.test(text.slice(i + 2, i + 4))) return undefined;
-        spend();
-        tests.push(testWords(text, i + 2));
+        refusal = checkTestWords(testWords(text, i + 2));
         return undefined;
     });
-    for (const words of tests) {
-        for (let k = 0; k < words.length; k++) {
-            if (words[k] === '-v') {
-                const r = checkSubscript(words[k + 1] ?? '', `[[ -v ${words[k + 1]} ]]`);
-                if (r) return r;
-            }
-            if (!/^-(?:eq|ne|lt|le|gt|ge)$/.test(words[k])) continue;
-            for (const side of [words[k - 1], words[k + 1]]) {
-                const r = side === undefined ? null : checkArithmetic(side, `[[ ${side} ${words[k]} ]]`);
-                if (r) return r;
-            }
+    return refusal;
+}
+
+/** The refusal for the words of one `[[ ]]` test, or null. */
+function checkTestWords(words) {
+    for (let k = 0; k < words.length; k++) {
+        if (words[k] === '-v') {
+            const r = checkSubscript(words[k + 1] ?? '', `[[ -v ${words[k + 1]} ]]`);
+            if (r) return r;
+        }
+        if (!/^-(?:eq|ne|lt|le|gt|ge)$/.test(words[k])) continue;
+        for (const side of [words[k - 1], words[k + 1]]) {
+            const r = side === undefined ? null : checkArithmetic(side, `[[ ${side} ${words[k]} ]]`);
+            if (r) return r;
         }
     }
     return null;
+}
+
+// `${name=word}` and `${name:=word}` assign the word to the name.
+const DEFAULT_ASSIGNMENT = /\$\{(!?)([A-Za-z_][A-Za-z0-9_]*)/y;
+
+/** The refusal for a `${n:=word}` that assigns an integer variable, or null. */
+function checkDefaultAssignments(input, integers) {
+    let refusal = null;
+    walkExpanded(input, (text, i) => {
+        if (refusal) return text.length;
+        DEFAULT_ASSIGNMENT.lastIndex = i;
+        const m = DEFAULT_ASSIGNMENT.exec(text);
+        // `${!r:=word}` assigns whichever name `r` holds, so any name counts
+        if (!m || (!m[1] && !integers.has(m[2]))) return undefined;
+        let j = i + m[0].length;
+        if (text[j] === '[') j = closeDelimiter(text, j + 1, '[', ']') + 1;
+        if (text[j] === ':') j++;
+        if (text[j] !== '=') return undefined;
+        const word = text.slice(j + 1, closeDelimiter(text, i + 2, '{', '}')).replace(/\\\n|['"\\]/g, '');
+        const what = `\${${m[1]}${m[2]}:=${word}}`;
+        refusal = m[1] ? checkArithmetic(word, what) : checkIntegerValue(word, what);
+        return undefined;
+    });
+    return refusal;
 }
 
 // `(( PATH = 1 ))` and `: $(( HOME = 1 ))` assign as `let PATH=1` does. The
@@ -2712,13 +2743,17 @@ function untrackedDirectoryChange(words) {
 // reads it: a backslash and the character after it are one unit.
 const MISREAD_ANSI_C = /\$'(?:[^'\\]|\\[^'c]|\\c[^'\\])*(?:\\'|\\c['\\])/;
 
+// Variables bash 5.2 evaluates as arithmetic on assignment with no `declare -i`.
+// SECONDS does so once it has been read, MAILCHECK in an interactive shell.
+const BASH_INTEGERS = ['HISTCMD', 'MAILCHECK', 'OPTIND', 'RANDOM', 'SECONDS', 'SRANDOM'];
+
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
 export function checkCommand(command, state = {}) {
     // A nested line (substitution, eval, `bash -c`) shares the outer line's integer names.
     if (state.integers) return checkLine(command, state);
     // Substitutions are checked before the segments around them, and may use a name
     // declared there, so the line is read again until it declares no new one.
-    const integers = new Set();
+    const integers = new Set(BASH_INTEGERS);
     for (;;) {
         const known = integers.size;
         const r = checkLine(command, { ...state, integers });
@@ -2747,7 +2782,7 @@ function checkLine(command, state) {
         const r = checkArithmetic(expr, `((${expr}`);
         if (r) return r;
     }
-    const test = checkTests(command);
+    const test = checkTests(command) ?? checkDefaultAssignments(command, state.integers);
     if (test) return test;
     const substitutions = extractSubstitutions(command);
     for (const sub of substitutions) {
