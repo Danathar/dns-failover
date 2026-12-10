@@ -550,6 +550,20 @@ const blocked = [
     ['declare -ai a=(x=HOME=1); git log -p', 'gives an integer variable'],
     ['declare -ai a; a=(0 x=HOME=1); git log -p', 'gives an integer variable'],
     ['declare -i n=0; n=$((n+1))', 'gives an integer variable'],
+    // the name holds inside a substitution, after eval and through a nameref
+    ['declare -i n; x=$(n=HOME=5; git log -p)', 'changes where git reads'],
+    ['eval "declare -i n"; n=HOME=5; git log -p', 'changes where git reads'],
+    ['declare -i n; declare -n r=n; r=HOME=5; git log -p', 'changes where git reads'],
+    ['declare -n r=n; declare -i n; r=HOME=5; git log -p', 'changes where git reads'],
+    ['declare -n r=n; declare -i r; n=HOME=5; git log -p', 'changes where git reads'],
+    ['declare -i n; declare -n r=n; declare -n s=r; x=$(s=HOME=5; git log -p)', 'changes where git reads'],
+    // variables bash expands to a folder this hook does not know
+    ['git diff -- "$PWD/../x" README.md', 'outside the checkout'],
+    ['git diff ${TMPDIR:-/tmp}/x README.md', 'outside the checkout'],
+    ['git diff "${OLDPWD}/x" README.md', 'outside the checkout'],
+    // git -C may follow a link made on the same line
+    ['ln -s /tmp t && git -C t log -p -1', 'git log'],
+    ['ln -s /tmp t; git -C t show', 'git show'],
     ["test -v 'a[HOME=1]'; git log -p", 'changes where git reads its global config'],
     ["[ ! -v 'a[HOME=1]' ]; git log -p", 'changes where git reads its global config'],
     // a quoted, escaped or parenthesised ]] does not end a [[ ]] test

@@ -172,8 +172,9 @@ Git commands that could run a program, or read or write a file:
   `git diff` may not name a relative path after `--`, or give two or more
   operands; pytest and relative container mounts are refused after such a move
   too. On a line that mentions `ln`, `mv` or `cp`, a `git -C` folder is not
-  followed either, and pytest may not name a test path
-  (`ln -s /tmp t; pytest t`). So are `git log` and `git show` from a shell or wrapper that has left
+  followed either (so `git -C t log` and `git -C t show` are refused), and
+  pytest may not name a test path (`ln -s /tmp t; pytest t`). `git diff` may
+  not name a path starting with `$HOME`, `$PWD`, `$OLDPWD` or `$TMPDIR`. So are `git log` and `git show` from a shell or wrapper that has left
   the checkout, unless `git -C` brings git back inside. `systemd-run`, `flatpak-spawn` or `bwrap` in
   front of a command the hook checks is refused whatever their arguments, and so
   is a command string one of their arguments carries (`script -qc '...'`,

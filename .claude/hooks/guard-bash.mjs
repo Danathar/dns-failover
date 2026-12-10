@@ -51,14 +51,15 @@
 //     identity and no-op pagers (GIT_EXTERNAL_DIFF=, GIT_TRACE=FILE, GIT_DIR=, ...).
 //   - `git diff` naming a file that can hold secrets (.env, .env.*, .netrc,
 //     *.pem, *.key, id_rsa and the other SSH private keys), or a path outside
-//     the checkout (`/dev/null`, `~/x`, `../x`). git diffs two operands as
+//     the checkout (`/dev/null`, `~/x`, `$PWD/x`, `../x`). git diffs two operands as
 //     plain files with no flag at all. After a folder change out of the
 //     checkout (cd, pushd, `git -C`, `env -C`, a wrapper) a relative path is
 //     outside it too: every path after `--`, and two or more operands.
 //   - `git log` and `git show` from a shell or wrapper that has left the
 //     checkout (cd, pushd, `env -C`, a session directory outside it), also
 //     inside a substitution, unless `git -C` brings git back inside: they
-//     read the repository and configuration of the folder they run in.
+//     read the repository and configuration of the folder they run in. So is
+//     either with `git -C` on a line that mentions ln, mv or cp.
 //   - an assignment to HOME, XDG_CONFIG_HOME or PATH (or `NAME+=`): in front
 //     of any command, through `env NAME=value`, as a statement of its own,
 //     or as an operand of export/declare/typeset/local/readonly. The first
@@ -789,8 +790,9 @@ function gitDirectory(chdirs, state) {
 
 /** Whether `git diff` operand `path`, read from folder `dir`, may name something outside the checkout. */
 function leavesProject(path, dir, away) {
-    // `$HOME/x` and `${HOME}/x` are `~/x` once bash has expanded them.
-    if (path.startsWith('~') || /^\$\{?HOME\b/.test(path)) return true;
+    // `$HOME/x` and `${HOME}/x` are `~/x` once bash has expanded them. PWD, OLDPWD
+    // and TMPDIR expand to absolute paths too, or to nothing (`/x` when unset).
+    if (path.startsWith('~') || /^\$\{?(?:HOME|PWD|OLDPWD|TMPDIR)\b/.test(path)) return true;
     // `HEAD..main` is a revision range; only `..` as a whole path part climbs.
     const climbs = isAbsolute(path) || path.split('/').includes('..');
     if (!climbs) return away;
@@ -943,11 +945,11 @@ function checkGit(args, inlineEnv = {}, exported = {}, state = {}) {
  * folder they run in, with its configuration, which can name a program to run.
  * So a shell or wrapper that has left the checkout (`cd /tmp && git log -p`,
  * also inside a substitution) may not run them there, unless `git -C` brings
- * git back inside. A `git -C` from a shell that is still inside is not judged
- * here.
+ * git back inside. A `git -C` from a shell that is still inside is judged only
+ * on a line with ln, mv or cp, which can make its folder a link out.
  */
 function checkGitHistory(sub, chdirs, state) {
-    if (cwdInProject(state)) return null;
+    if (cwdInProject(state) && !(state.linking && chdirs.length > 0)) return null;
     const dir = gitDirectory(chdirs, state);
     if (dir !== null && pathInProject(dir)) return null;
     return block(
@@ -2398,6 +2400,14 @@ function checkSegment(words, state) {
     if ((cmd === 'declare' || cmd === 'typeset' || cmd === 'local') && args.some((a) => /^-[a-zA-Z]*n/.test(a))) {
         const ref = args.find((a) => !a.startsWith('-') && (!a.includes('=') || removesSettingsEnv(a.slice(a.indexOf('=') + 1))));
         if (ref !== undefined) return blockSettingsEnvRemoval(`${cmd} -n ${ref}`);
+        // `declare -i n; declare -n r=n; r=HOME=5`: the reference and its target share
+        // the integer attribute, whichever of the two was given it.
+        for (const a of args.filter((x) => !x.startsWith('-') && x.includes('='))) {
+            const pair = [assignedName(a), a.slice(a.indexOf('=') + 1).replace(/\[[\s\S]*$/, '')];
+            if (pair.some((name) => state.integers?.has(name))) {
+                for (const name of pair) (state.integers ??= new Set()).add(name);
+            }
+        }
         // `declare -n r=HOME; r=/tmp` assigns HOME through the reference.
         const reachRef = args.find((a) => !a.startsWith('-') && a.includes('=') && CONFIG_REACH_ENV.test(a.slice(a.indexOf('=') + 1)));
         if (reachRef !== undefined) return blockConfigReach(`${cmd} -n ${reachRef}`);
@@ -2704,6 +2714,19 @@ const MISREAD_ANSI_C = /\$'(?:[^'\\]|\\[^'c]|\\c[^'\\])*(?:\\'|\\c['\\])/;
 
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
 export function checkCommand(command, state = {}) {
+    // A nested line (substitution, eval, `bash -c`) shares the outer line's integer names.
+    if (state.integers) return checkLine(command, state);
+    // Substitutions are checked before the segments around them, and may use a name
+    // declared there, so the line is read again until it declares no new one.
+    const integers = new Set();
+    for (;;) {
+        const known = integers.size;
+        const r = checkLine(command, { ...state, integers });
+        if (r || integers.size === known) return r;
+    }
+}
+
+function checkLine(command, state) {
     if (MISREAD_ANSI_C.test(command)) {
         return block(
             "Blocked: a `$'...'` string holding `\\'`, or `\\c` before a quote or backslash; this hook cannot tell " +

@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '966235fad33eea1d284fc5d0b7327ad095ac405135ba6fceaf8e8495a85db93b';
+const CORPUS_SHA256 = 'c5f3ed765198b7bcf9a79303c074d2d002282a6cef061730209b6a8b12dd4cb1';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
