@@ -326,6 +326,13 @@ const allowed = [
     'getopts ab opt; git log -1',
     'getopts ab',
     'getopts -- ab opt; git log -1',
+    // wait with no -p, another name, or PATH only as a job operand after getopt stops
+    'wait; git log -1',
+    'wait -n; git status',
+    'wait -p job; git log -1',
+    'wait -p',
+    'wait -- -p PATH; git log -1',
+    'wait 1 -p PATH; git log -1',
     '(( x = 16#ff )); git status',
     "(( n = 1 << 2 )) # it's\ngit status",
     // quoted text, a comment, a quoted heredoc body and an unquoted body without `$` are data
@@ -485,6 +492,13 @@ const blocked = [
     // a leading -- ends getopts' own options, so the name is one word later
     ['getopts -- ab PATH; git log -1', '`getopts -- ab PATH` changes where'],
     ['getopts -- ab GIT_CONFIG_COUNT; git log -p', '`getopts -- ab GIT_CONFIG_COUNT` overwrites'],
+    // wait -p unsets its name, and getopt takes -p's value alone, clustered, attached or after another -p
+    ['wait -p PATH; git log -1', '`wait -p PATH` changes where'],
+    ['wait -n -p HOME; git log -p', '`wait -p HOME` changes where'],
+    ['wait -fnp PATH; git log -1', '`wait -p PATH` changes where'],
+    ['wait -pXDG_CONFIG_HOME; git log -p', '`wait -p XDG_CONFIG_HOME` changes where'],
+    ['wait -p job -p PATH; git log -1', '`wait -p PATH` changes where'],
+    ['wait -p GIT_CONFIG_COUNT; git log -p', '`wait -p GIT_CONFIG_COUNT` overwrites'],
     ['(( PATH = 1 )); git log -1', 'which program runs as git (PATH)'],
     ['(( HOME = 1 )); git diff HEAD~1 HEAD', 'changes where git reads its global config'],
     ['(( GIT_CONFIG_COUNT = 0 )); git log -p', 'overwrites the GIT_CONFIG_* settings env'],
@@ -559,6 +573,10 @@ const blocked = [
     ["test -v 'a[HOME=1]'; git log -p", '`a[HOME=1]` changes where git reads its global config'],
     ["[ -v 'a[HOME=1]' ]; git log -p", '`a[HOME=1]` changes where git reads its global config'],
     ['[[ -v a[HOME=1] ]]; git log -p', '`a[HOME=1]` changes where git reads its global config'],
+    // the subscript of the array name wait -p assigns is arithmetic too (#260)
+    ["wait -n -p 'a[HOME=1]'; git log -p", '`wait -p a[HOME=1]` changes where git reads its global config'],
+    ["wait -fnp'a[PATH=1]'; git log -1", '`wait -p a[PATH=1]` changes where git reads its global config'],
+    ["wait -p job -p 'arr[b[0]+XDG_CONFIG_HOME=1]'; git log -p", '`wait -p arr[b[0]+XDG_CONFIG_HOME=1]` changes where'],
     ['echo ${a[HOME=3]}; git log -p', 'changes where git reads its global config'],
     ['echo "${a[HOME=3]:0:1}"; git log -p', 'changes where git reads its global config'],
     ['echo "${a[0]:HOME=1}"; git log -p', 'changes where git reads its global config'],
