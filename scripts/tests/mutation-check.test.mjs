@@ -30,6 +30,7 @@ import {
     summarize,
     survivors,
     testCommand,
+    STOP_AT_FIRST_FAILURE,
     validateLedger,
 } from '../mutation-check.mjs';
 
@@ -265,6 +266,7 @@ test('tests, docs, config and nested files are not mutated', () => {
 
 test('the hook test files exist and the Stryker config defaults to the same command', () => {
     for (const t of HOOK_TESTS) assert.ok(existsSync(join(ROOT, t)), t);
+    assert.ok(existsSync(join(ROOT, STOP_AT_FIRST_FAILURE)), STOP_AT_FIRST_FAILURE);
     // Read as text: importing the config would pick up MUTATION_TEST_COMMAND,
     // which Stryker sets in this test's own environment during a run.
     const config = readFileSync(join(ROOT, 'stryker.config.mjs'), 'utf8');
@@ -294,7 +296,7 @@ test('planRuns builds one Stryker run per test command, sorted by file', () => {
         runs: [
             {
                 name: 'hooks',
-                command: 'node --test .claude/hooks/tests/guard-bash.test.mjs .claude/hooks/tests/gate-refusal-corpus.test.mjs',
+                command: 'node --test --import ./scripts/stop-at-first-failure.mjs .claude/hooks/tests/guard-bash.test.mjs .claude/hooks/tests/gate-refusal-corpus.test.mjs',
                 mutate: [
                     '.claude/hooks/guard-bash.mjs:2-4',
                     '.claude/hooks/shell-reader.mjs:1-3',
