@@ -14,7 +14,9 @@
 //      scripts/tests/<name>.test.mjs. .claude/hooks/tests/shell-reader.test.mjs
 //      is never in a command: it pins the reader's hash, so it fails for every
 //      mutant and would count each one as killed. A group with many changed
-//      lines is split into several runs of whole ranges (chunkRanges).
+//      lines is split into several runs of whole ranges (chunkRanges). The
+//      hook command preloads stop-at-first-failure.mjs, so a hook test file
+//      stops at the first test that catches a mutant (#256).
 //   3. A full guard test run takes about 30 s per mutant, so a large hook
 //      change can outlast the CI job. After --budget-minutes (default 40) the
 //      check stops Stryker, and the lines it did not reach are listed as not
@@ -58,6 +60,8 @@ export const CHUNK_LINES = 20;
 // is left out on purpose (see the header).
 export const HOOK_TESTS = ['.claude/hooks/tests/guard-bash.test.mjs', '.claude/hooks/tests/gate-refusal-corpus.test.mjs'];
 export const HASH_PIN_TESTS = new Set(['.claude/hooks/tests/shell-reader.test.mjs']);
+// Preloaded for HOOK_TESTS only (#256).
+export const STOP_AT_FIRST_FAILURE = './scripts/stop-at-first-failure.mjs';
 
 const HOOK_SOURCE = /^\.claude\/hooks\/[^/]+\.mjs$/;
 const SCRIPT_SOURCE = /^scripts\/([^/]+)\.mjs$/;
@@ -135,7 +139,8 @@ export function groupFor(file, testFiles) {
 
 /** The shell command Stryker's command runner runs for each mutant. */
 export function testCommand(tests) {
-    return `node --test ${tests.join(' ')}`;
+    const preload = tests.includes(HOOK_TESTS[0]) ? `--import ${STOP_AT_FIRST_FAILURE} ` : '';
+    return `node --test ${preload}${tests.join(' ')}`;
 }
 
 /**
