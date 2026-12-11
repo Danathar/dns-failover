@@ -65,7 +65,7 @@
 //     or as an operand of export/declare/typeset/local/readonly. The first
 //     two choose the global git config file, PATH chooses which git runs.
 //     The same names, and the GIT_CONFIG_* ones, assigned by read, mapfile,
-//     getopts, printf -v, let or a loop variable, or named in an arithmetic
+//     getopts, printf -v, wait -p, let or a loop variable, or named in an arithmetic
 //     command or expansion (`(( PATH = 1 ))`, `: $(( HOME = 1 ))`, `$[ HOME = 1 ]`,
 //     `${x:HOME=1}`, `[[ x=HOME=1 -eq 1 ]]`, an integer variable's value), as a
 //     descriptor variable (`exec {HOME}>x`), or through a nameref
@@ -484,6 +484,21 @@ function riskyVariable(env) {
 // word of letters, digits, `_` and `-` (a name or an option) passes.
 function removesSettingsEnv(name) {
     return name.includes('GIT_CONFIG') || /[^\w-]/.test(name);
+}
+
+// The values `wait` takes for -p, read as bash's getopt reads `fnp:`.
+function waitNames(args) {
+    const names = [];
+    for (let i = 0; i < args.length; i++) {
+        const word = args[i];
+        if (!word.startsWith('-') || word === '--') break;
+        const at = word.indexOf('p');
+        if (at === -1) continue;
+        const attached = word.slice(at + 1);
+        if (attached) names.push(attached);
+        else if (i + 1 < args.length) names.push(args[++i]);
+    }
+    return names;
 }
 
 function blockSettingsEnvRemoval(what) {
@@ -2292,6 +2307,18 @@ function checkSegment(words, state) {
     if (cmd === 'getopts' && args.length > 1) {
         if (args.some(removesSettingsEnv)) return blockSettingsEnvOverwrite(`getopts ${args.join(' ')}`);
         if (args.some((a) => CONFIG_REACH_ENV.test(a))) return blockConfigReach(`getopts ${args.join(' ')}`);
+    }
+    // `wait -p NAME` unsets NAME before it assigns it, and with no job to wait
+    // for leaves it unset (`wait -p PATH`). bash reads wait's options with
+    // getopt, which stops at the first operand and takes -p's value attached
+    // (`-pPATH`), as the next word, or clustered after -f and -n (`-fnp PATH`).
+    // A value taken from the next word is not that operand, so a later -p is
+    // still read; every -p value is checked.
+    if (cmd === 'wait') {
+        for (const name of waitNames(args)) {
+            if (removesSettingsEnv(name)) return blockSettingsEnvOverwrite(`wait -p ${name}`);
+            if (CONFIG_REACH_ENV.test(name)) return blockConfigReach(`wait -p ${name}`);
+        }
     }
     if (cmd === 'git') {
         const refusal = checkGit(args, inlineEnv, state.exportedEnv ?? {}, here);

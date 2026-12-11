@@ -142,7 +142,7 @@ Git commands that could run a program, or read or write a file:
   a command, through `env`, as a statement of its own or with `export`,
   `declare`, `typeset`, `local` or `readonly`. The same names and the
   `GIT_CONFIG_*` ones are refused as targets of `read`, `mapfile`, `readarray`,
-  `getopts`, `printf -v`, `let` or a `for` or `select` loop, and anywhere in an
+  `getopts`, `printf -v`, `wait -p`, `let` or a `for` or `select` loop, and anywhere in an
   arithmetic command or expansion, even one that only reads them. That covers
   the legacy `$[ ]` form, a substring offset or length (`${x:HOME=1}`), the
   operands of a `[[ a -eq b ]]` number test, and a descriptor variable
