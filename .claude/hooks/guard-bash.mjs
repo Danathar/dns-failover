@@ -67,9 +67,13 @@
 //     The same names, and the GIT_CONFIG_* ones, assigned by read, mapfile,
 //     getopts, printf -v, let or a loop variable, or named in an arithmetic
 //     command or expansion (`(( PATH = 1 ))`, `: $(( HOME = 1 ))`, `$[ HOME = 1 ]`,
-//     `${x:HOME=1}`, `[[ x=HOME=1 -eq 1 ]]`, an integer variable's value), as a
-//     descriptor variable (`exec {HOME}>x`), or through a nameref
-//     (`declare -n r=HOME; r=/tmp`).
+//     `${x:HOME=1}`, `[[ x=HOME=1 -eq 1 ]]`, an integer variable's value, an
+//     array subscript such as `a[HOME=1]=x`, `${a[HOME=1]}` or
+//     `test -v 'a[HOME=1]'`), as a descriptor variable (`exec {HOME}>x`), through
+//     a nameref (`declare -n r=HOME; r=/tmp`) or after the `time` keyword
+//     (`time HOME=/tmp`). read, mapfile, readarray, printf -v, for and select
+//     giving an integer variable (`declare -i n`) a value are refused: bash
+//     evaluates that value as arithmetic.
 //   - git, node, python/pytest, curl/wget, systemctl/service/tailscale or a
 //     shell run through xargs: xargs appends words read at run time
 //     (`printf '%s\n' --output=FILE | xargs git log`), so none of the
@@ -564,15 +568,22 @@ function closeDelimiter(text, j, open, close) {
 const EXPANDED_PARAMETER = /\$\{(?:[!#](?=[A-Za-z0-9_@*?$#!-]))?(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*?$#!-])/y;
 
 /**
- * Where the offset of `${name:offset}` or `${name:offset:length}` starts, for the `${` at `i`,
- * or null. `:-`, `:=`, `:+` and `:?` are default-value forms whose word is not arithmetic.
+ * The arithmetic parts of the `${` expansion at `i`: the subscript of `${a[i]}` (#253) and the
+ * offset of `${name:offset}` or `${name:offset:length}`. `:-`, `:=`, `:+` and `:?` are
+ * default-value forms whose word is not arithmetic.
  */
-function substringOffset(text, i) {
+function expansionArithmetic(text, i) {
     EXPANDED_PARAMETER.lastIndex = i;
-    if (!EXPANDED_PARAMETER.test(text)) return null;
+    if (!EXPANDED_PARAMETER.test(text)) return [];
+    const found = [];
     let j = EXPANDED_PARAMETER.lastIndex;
-    if (text[j] === '[') j = closeDelimiter(text, j + 1, '[', ']') + 1;
-    return text[j] === ':' && !'-=+?'.includes(text[j + 1]) ? j + 1 : null;
+    if (text[j] === '[') {
+        const close = closeDelimiter(text, j + 1, '[', ']');
+        found.push(text.slice(j + 1, close));
+        j = close + 1;
+    }
+    if (text[j] === ':' && !'-=+?'.includes(text[j + 1])) found.push(text.slice(j + 1, closeDelimiter(text, i + 2, '{', '}')));
+    return found;
 }
 
 // `(( PATH = 1 ))` and `: $(( HOME = 1 ))` assign as `let PATH=1` does. The
@@ -581,9 +592,9 @@ function substringOffset(text, i) {
 // and quoted heredoc bodies are data; inside double quotes and an unquoted
 // heredoc body only `$((` is arithmetic. A single `(` opens a subshell, so
 // `( echo PATH )` is none, and a `$(...)` body is read when it is checked as a
-// command of its own. The legacy `$[ HOME = 1 ]` and the offset and length of
-// a substring (`${x:HOME=1}`, `${x:0:HOME=1}`) are arithmetic too, also in
-// double quotes.
+// command of its own. The legacy `$[ HOME = 1 ]`, the offset and length of
+// a substring (`${x:HOME=1}`, `${x:0:HOME=1}`) and an array subscript
+// (`${a[HOME=1]}`) are arithmetic too, also in double quotes.
 function arithmeticExpressions(input) {
     const found = [];
     walkExpanded(input, (text, i, inDouble) => {
@@ -595,8 +606,7 @@ function arithmeticExpressions(input) {
             return undefined;
         }
         if (text[i] === '$' && text[i + 1] === '{') {
-            const offset = substringOffset(text, i);
-            if (offset !== null) found.push(text.slice(offset, closeDelimiter(text, i + 2, '{', '}')));
+            found.push(...expansionArithmetic(text, i));
             return undefined;
         }
         if (text[i] !== '(' || text[i + 1] !== '(' || (inDouble && text[i - 1] !== '$')) return undefined;
@@ -2140,6 +2150,12 @@ function checkSegment(words, state) {
                 inlineEnv[x.slice(0, eq)] = x.slice(eq + 1);
             }
         }
+        // The `time` keyword also runs a statement of assignments alone, which set
+        // shell variables as on their own line (`time HOME=planted; git log -p`, #254).
+        if (idx === -1 && cmd === 'time') {
+            w = [];
+            continue;
+        }
         if (idx === -1) return null;
         // `setpriv --reset-env` (no root needed) clears the environment too,
         // keeping only TERM and resetting PATH, HOME and the user names.
@@ -2259,17 +2275,23 @@ function checkSegment(words, state) {
     // word (`read -p 'Name: ' x`) is refused as well. A `let` expression is
     // refused when it contains GIT_CONFIG or a `$` (`let $v=0`). The same
     // builtins assigning HOME, XDG_CONFIG_HOME or PATH (`read HOME <<< planted`)
-    // are refused as for `HOME=planted;`.
+    // are refused as for `HOME=planted;`, and so are those giving an integer
+    // variable of this line a value, which bash evaluates as arithmetic
+    // (`declare -i n; read n <<< HOME=5`, #251).
+    const { integers } = state;
     if (cmd === 'printf' && args.length && args[0].startsWith('-v')) {
         const name = args[0] === '-v' ? args[1] : args[0].slice(2);
         if (name === undefined || removesSettingsEnv(name)) return blockSettingsEnvOverwrite(`printf -v ${name ?? ''}`);
         if (CONFIG_REACH_ENV.test(name)) return blockConfigReach(`printf -v ${name}`);
+        if (integers.has(name)) return blockIntegerValue(`printf -v ${name}`);
     }
     if (cmd === 'read' || cmd === 'mapfile' || cmd === 'readarray') {
         const name = args.find(removesSettingsEnv);
         if (name !== undefined) return blockSettingsEnvOverwrite(`${cmd} ${name}`);
         const reach = args.find((a) => CONFIG_REACH_ENV.test(a));
         if (reach !== undefined) return blockConfigReach(`${cmd} ${reach}`);
+        const integer = args.find((a) => integers.has(a));
+        if (integer !== undefined) return blockIntegerValue(`${cmd} ${integer}`);
     }
     if ((cmd === 'for' || cmd === 'select') && removesSettingsEnv(args[0] ?? '')) {
         return blockSettingsEnvOverwrite(`${cmd} ${args[0]}`);
@@ -2278,6 +2300,7 @@ function checkSegment(words, state) {
     if ((cmd === 'for' || cmd === 'select') && CONFIG_REACH_ENV.test(args[0])) {
         return blockConfigReach(`${cmd} ${args[0]}`);
     }
+    if ((cmd === 'for' || cmd === 'select') && integers.has(args[0])) return blockIntegerValue(`${cmd} ${args[0]}`);
     if (cmd === 'let') {
         const expr = args.find((a) => a.includes('GIT_CONFIG') || a.includes('$'));
         if (expr !== undefined) return blockSettingsEnvOverwrite(`let ${expr}`);
@@ -2505,7 +2528,8 @@ const MISREAD_ANSI_C = /\$'(?:[^'\\]|\\[^'c]|\\c[^'\\])*(?:\\'|\\c['\\])/;
 // `declare -i n=HOME=1` and `declare -i n; n=HOME=5` assign HOME. The names are
 // collected from the whole line first and every `name=value` word for one is
 // read, wherever it stands, so the order the line runs in does not matter. A
-// value given by `for`, `read` or `printf -v` is not read (#251, #253).
+// value given by read, mapfile, readarray, printf -v, for or select is refused
+// in checkSegment() (#251, #253).
 function integerNames(segments) {
     const names = new Set();
     for (const words of segments) {
@@ -2534,9 +2558,21 @@ const NUMBER_TEST = /^-(?:eq|ne|lt|le|gt|ge)$/;
 // number of the descriptor bash opens, and its subscript is arithmetic.
 const DESCRIPTOR_VARIABLE = /^\{([A-Za-z_][A-Za-z0-9_]*)(?:\[([\s\S]*)\])?\}$/;
 
-/** The refusal for an integer-variable value, number test or descriptor variable that git would see, or null. */
-function checkAssignedArithmetic(command, segments) {
-    const integers = integerNames(segments);
+// An indexed array's subscript is arithmetic: `a[HOME=1]=x`, `a+=([HOME=1]=x)`
+// and `test -v 'a[HOME=1]'` / `[[ -v a[HOME=1] ]]` assign HOME (#253). The words
+// of `a=( ... )` stand on their own, so `[i]=value` is read with no name.
+const SUBSCRIPTED = /^(?:[A-Za-z_][A-Za-z0-9_]*)?\[/;
+
+/** The subscript of `name[i]...` or `[i]...` and the text after its `]`, or null. */
+function subscriptOf(word) {
+    const m = SUBSCRIPTED.exec(word);
+    if (!m) return null;
+    const close = closeDelimiter(word, m[0].length, '[', ']');
+    return { name: m[0].length > 1, expr: word.slice(m[0].length, close), rest: word.slice(close + 1) };
+}
+
+/** The refusal for an integer-variable value, subscript, number test or descriptor variable that git would see, or null. */
+function checkAssignedArithmetic(command, segments, integers) {
     const tests = command.includes('[[');
     for (const words of segments) {
         for (let k = 0; k < words.length; k++) {
@@ -2554,6 +2590,11 @@ function checkAssignedArithmetic(command, segments) {
                     const r = side === undefined ? null : checkArithmetic(side, `[[ ${side} ${word} ]]`);
                     if (r) return r;
                 }
+            }
+            const sub = subscriptOf(word);
+            if (sub && (/^\+?=/.test(sub.rest) || (sub.name && words[k - 1] === '-v'))) {
+                const r = checkArithmetic(sub.expr, word);
+                if (r) return r;
             }
             const fd = DESCRIPTOR_VARIABLE.exec(word);
             if (fd) {
@@ -2583,11 +2624,14 @@ export function checkCommand(command, state = {}) {
     if (mentionsCdpath(command, segments)) state.cdpath = true;
     if (mentionsLink(command, segments)) state.linking = true;
     const startedInProject = cwdInProject(state);
+    // Kept on the state too, so read, printf -v or a loop giving one a value is refused.
+    const integers = integerNames(segments);
+    state.integers = new Set([...(state.integers ?? []), ...integers]);
     for (const expr of arithmeticExpressions(command)) {
         const r = checkArithmetic(expr, `((${expr}`);
         if (r) return r;
     }
-    const assigned = checkAssignedArithmetic(command, segments);
+    const assigned = checkAssignedArithmetic(command, segments, integers);
     if (assigned) return assigned;
     const substitutions = extractSubstitutions(command);
     for (const sub of substitutions) {

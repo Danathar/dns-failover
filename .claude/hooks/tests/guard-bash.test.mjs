@@ -525,6 +525,31 @@ const blocked = [
     ['command printf -v HOME 1; git log -p', '`printf -v HOME`'],
     [': {PATH}<<<x; git log -1', 'which program runs as git (PATH)'],
     [': {a[HOME=7]}<<<x; git log -p', 'changes where git reads its global config'],
+    // read, mapfile, readarray, printf -v, for and select give an integer variable
+    // a value bash evaluates as arithmetic (#251, #253)
+    ['declare -i n; read n <<< HOME=5; git log -p', '`read n` gives an integer variable'],
+    ['local -i n; read -a n <<< HOME=5; git log -p', '`read n` gives an integer variable'],
+    ['declare -i n; mapfile n <<< HOME=5; git log -p', '`mapfile n` gives an integer variable'],
+    ['typeset -i n; readarray n <<< HOME=5; git log -p', '`readarray n` gives an integer variable'],
+    ['declare -i n; printf -v n HOME=5; git log -p', '`printf -v n` gives an integer variable'],
+    ['declare -i n; for n in HOME=5; do :; done; git log -p', '`for n` gives an integer variable'],
+    ['declare -i n; select n in HOME=5; do :; done; git log -p', '`select n` gives an integer variable'],
+    ['declare -i n; x=$(read n <<< HOME=5); git log -p', '`read n` gives an integer variable'],
+    // an indexed array's subscript is arithmetic (#253)
+    ['a[HOME=1]=x; git log -p', '`a[HOME=1]=x` changes where git reads its global config'],
+    ['a[HOME=1]+=x; git log -p', '`a[HOME=1]+=x` changes where git reads its global config'],
+    ['a+=([HOME=3]=x); git log -p', '`[HOME=3]=x` changes where git reads its global config'],
+    ['declare -a a=([PATH=1]=x); git log -1', 'which program runs as git (PATH)'],
+    ["test -v 'a[HOME=1]'; git log -p", '`a[HOME=1]` changes where git reads its global config'],
+    ["[ -v 'a[HOME=1]' ]; git log -p", '`a[HOME=1]` changes where git reads its global config'],
+    ['[[ -v a[HOME=1] ]]; git log -p', '`a[HOME=1]` changes where git reads its global config'],
+    ['echo ${a[HOME=3]}; git log -p', 'changes where git reads its global config'],
+    ['echo "${a[HOME=3]:0:1}"; git log -p', 'changes where git reads its global config'],
+    ['echo "${a[0]:HOME=1}"; git log -p', 'changes where git reads its global config'],
+    // the time keyword runs assignments with no command as a statement (#254)
+    ['time HOME=/tmp; git log -p', '`HOME=/tmp` changes where git reads its global config'],
+    ['time -p HOME=/tmp; git log -p', '`HOME=/tmp` changes where git reads its global config'],
+    ['time GIT_CONFIG_COUNT=0; git log -p', 'overwrites the GIT_CONFIG_* settings env'],
     // variables bash expands to a folder this hook does not know
     ['git diff -- "$PWD/../x" README.md', 'outside the checkout'],
     ['git diff $TMPDIR/x README.md', 'outside the checkout'],
@@ -1780,6 +1805,14 @@ test('the new arithmetic rules leave ordinary lines alone (#249)', () => {
         'command -v git && git log -1',
         'echo {} {fd}; git log -1',
         'git diff -- "$CLAUDE_PROJECT_DIR/README.md"',
+        // ordinary reads, loops, arrays and subscripts, and wrappers with no command (#251, #253, #254)
+        'declare -i n; read m <<< 5; printf -v s x; for i in 1; do :; done; git log -1',
+        'a=(1 2); a[0]=3; a[i+1]=4; echo ${a[0]} "${a[@]}" ${#a[@]}; git log -1',
+        "test -v x; [[ -v a[0] ]]; grep -v '[HOME]' README.md",
+        'echo x[HOME]; git log -1',
+        "echo '${a[HOME=3]}'; git log -1",
+        'time X=1; git log -1',
+        'env HOME=/tmp',
     ]) {
         const r = run(command);
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);

@@ -145,15 +145,19 @@ Git commands that could run a program, or read or write a file:
   `getopts`, `printf -v`, `let` or a `for` or `select` loop, and anywhere in an
   arithmetic command or expansion, even one that only reads them. That covers
   the legacy `$[ ]` form, a substring offset or length (`${x:HOME=1}`), the
-  operands of a `[[ a -eq b ]]` number test, and a descriptor variable
-  (`exec {HOME}>x`, `: {PATH}<<<x`) or its subscript. A nameref to one of them
-  (`declare -n r=HOME`) is refused too.
+  operands of a `[[ a -eq b ]]` number test, an array subscript (`a[HOME=1]=x`,
+  `a=([HOME=1]=x)`, `${a[HOME=1]}`, `test -v 'a[HOME=1]'`), and a descriptor
+  variable (`exec {HOME}>x`, `: {PATH}<<<x`) or its subscript. A nameref to one
+  of them (`declare -n r=HOME`) is refused too, and so are assignments after
+  the `time` keyword with no command (`time HOME=/tmp`), which bash runs as a
+  statement of their own.
 - **Integer variables:** a name given `-i` by `declare`, `typeset` or `local`
   anywhere on the line has each `name=value` word for it on that line read as
   arithmetic (`declare -i n; n=HOME=5`), and a value holding `$` or a
   backtick, or an empty one, is refused because the hook cannot read it. Bash
-  evaluates values given by `for`, `read` or `printf -v` too, but the hook does
-  not read those.
+  evaluates values given by `read`, `mapfile`, `readarray`, `printf -v` and a
+  `for` or `select` loop too, so any of those naming such a variable is refused
+  (`declare -i n; read n <<< HOME=5`).
 - **Directory change:** the hook follows `cd` and `pushd` from the folder the
   session is in, including one an earlier call moved to. The folder counts as
   outside the checkout or unknown after a `cd` or `pushd` it cannot place
