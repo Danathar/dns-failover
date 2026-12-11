@@ -2288,7 +2288,7 @@ function checkSegment(words, state) {
     }
     if (cmd === 'read' || cmd === 'mapfile' || cmd === 'readarray') {
         // `read -aNAME` (also `-raNAME`) holds the array's name in the option word.
-        const names = cmd === 'read' ? args.map((a) => /^-[A-Za-z]*?a(.+)$/s.exec(a)?.[1] ?? a) : args;
+        const names = cmd === 'read' ? args.map((a) => /^-[A-Za-z]*?a(.+)/s.exec(a)?.[1] ?? a) : args;
         const name = names.find(removesSettingsEnv);
         if (name !== undefined) return blockSettingsEnvOverwrite(`${cmd} ${name}`);
         const reach = names.find((a) => CONFIG_REACH_ENV.test(a));
@@ -2626,7 +2626,8 @@ function checkWrittenAssignments(command, integers) {
     walkExpanded(command, (text, i, inDouble) => {
         // a `$(...)` body is checked as a command of its own
         if (text[i] === '$' && text[i + 1] === '(' && text[i + 2] !== '(') return closeParen(text, i + 2);
-        if (text[i] === '[' && !inDouble && (i === 0 || BEFORE_SUBSCRIPT.test(text[i - 1]))) {
+        // at the start of the line this tests "undefined", which matches
+        if (text[i] === '[' && !inDouble && BEFORE_SUBSCRIPT.test(text[i - 1])) {
             const close = closeDelimiter(text, i + 1, '[', ']');
             if (/^\+?=/.test(text.slice(close + 1, close + 3))) {
                 const expr = text.slice(i + 1, close);
@@ -2635,9 +2636,10 @@ function checkWrittenAssignments(command, integers) {
             return undefined;
         }
         EXPANDED_PARAMETER.lastIndex = i;
-        if (!EXPANDED_PARAMETER.test(text)) return undefined;
+        const parameter = EXPANDED_PARAMETER.exec(text);
+        if (!parameter) return undefined;
         let j = EXPANDED_PARAMETER.lastIndex;
-        const name = text.slice(i + 2, j).replace(/^[!#]/, '');
+        const name = parameter[0].slice(2).replace(/[!#]/, '');
         if (!integers.has(name)) return undefined;
         if (text[j] === '[') j = closeDelimiter(text, j + 1, '[', ']') + 1;
         if (text[j] === ':') j++;

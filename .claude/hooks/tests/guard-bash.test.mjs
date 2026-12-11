@@ -568,6 +568,18 @@ const blocked = [
     ['a[0]=1; b[HOME=1]=x; git log -p', '`b[HOME=1]=x` changes where git reads its global config'],
     ['echo ${a[b[0]+HOME=1]}; git log -p', 'changes where git reads its global config'],
     ['echo ${x:${#y}+HOME=1}; git log -p', 'changes where git reads its global config'],
+    // only a leading `-...a` is read's array option, so a name bash rewrites stays refused
+    ['read $v-ax; git log -p', '`read $v-ax`'],
+    // a subscript at the start of the line, after a substitution and with a nested one
+    ['[HOME = 1]=x; git log -p', '`[HOME = 1]=`'],
+    [': $(true); a[HOME = 1]=x; git log -p', '`[HOME = 1]=`'],
+    ['a[b[0] + HOME = 1]=x; git log -p', '`[b[0] + HOME = 1]=`'],
+    // an integer variable's default value: after `!`, with a nested subscript or
+    // expansion, and inside `$((`, where the first refusal on the line is the one named
+    ['declare -i n; : ${!n:=HOME=5}; git log -p', '`${n:=HOME=5}`'],
+    ['declare -ai n; : ${n[a[0]]:=HOME=5}; git log -p', '`${n:=HOME=5}`'],
+    ['declare -i n; : ${n:=${v}}; git log -p', '`${n:=${v}}` gives an integer variable'],
+    ['declare -i n; : $(( ${n:=$v} )); a[HOME = 1]=x; git log -p', '`${n:=$v}` gives an integer variable'],
     // the time keyword runs assignments with no command as a statement (#254)
     ['time HOME=/tmp; git log -p', '`HOME=/tmp` changes where git reads its global config'],
     ['time -p HOME=/tmp; git log -p', '`HOME=/tmp` changes where git reads its global config'],
@@ -1845,6 +1857,13 @@ test('the new arithmetic rules leave ordinary lines alone (#249)', () => {
         'declare -i n; : ${n:=5} ${m:=HOME} ${n:-HOME}; git log -1',
         'read -r line; mapfile -t rows; git log -1',
         'env HOME=/tmp',
+        // only read takes an array name in an option word: mapfile -d takes a delimiter
+        'mapfile -daHOME rows; git log -1',
+        // no subscript assignment: `[` inside a word, or `=` apart from the `]`
+        'echo .[HOME]=x; git log -1',
+        'echo [HOME] =on; git log -1',
+        // single quotes in a substitution inside double quotes keep their text as data
+        `declare -i n; echo "$(echo '\${n:=HOME=1}')"; git log -1`,
     ]) {
         const r = run(command);
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);
