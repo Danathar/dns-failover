@@ -157,7 +157,10 @@ Git commands that could run a program, or read or write a file:
   backtick, or an empty one, is refused because the hook cannot read it. Bash
   evaluates values given by `read`, `mapfile`, `readarray`, `printf -v` and a
   `for` or `select` loop too, so any of those naming such a variable is refused
-  (`declare -i n; read n <<< HOME=5`).
+  (`declare -i n; read n <<< HOME=5`). The same applies to `REPLY` with `read`
+  or `select` and to `MAPFILE` with `mapfile` or `readarray`, which bash fills
+  when no name is given. A default-value assignment (`${n:=HOME=5}`) is read as
+  arithmetic too.
 - **Directory change:** the hook follows `cd` and `pushd` from the folder the
   session is in, including one an earlier call moved to. The folder counts as
   outside the checkout or unknown after a `cd` or `pushd` it cannot place

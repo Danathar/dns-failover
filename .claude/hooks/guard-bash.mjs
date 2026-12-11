@@ -73,7 +73,8 @@
 //     a nameref (`declare -n r=HOME; r=/tmp`) or after the `time` keyword
 //     (`time HOME=/tmp`). read, mapfile, readarray, printf -v, for and select
 //     giving an integer variable (`declare -i n`) a value are refused: bash
-//     evaluates that value as arithmetic.
+//     evaluates that value as arithmetic. So is `${n:=value}` when the value
+//     names one of them or holds an expansion.
 //   - git, node, python/pytest, curl/wget, systemctl/service/tailscale or a
 //     shell run through xargs: xargs appends words read at run time
 //     (`printf '%s\n' --output=FILE | xargs git log`), so none of the
@@ -2286,13 +2287,20 @@ function checkSegment(words, state) {
         if (integers.has(name)) return blockIntegerValue(`printf -v ${name}`);
     }
     if (cmd === 'read' || cmd === 'mapfile' || cmd === 'readarray') {
-        const name = args.find(removesSettingsEnv);
+        // `read -aNAME` (also `-raNAME`) holds the array's name in the option word.
+        const names = cmd === 'read' ? args.map((a) => /^-[A-Za-z]*?a(.+)$/s.exec(a)?.[1] ?? a) : args;
+        const name = names.find(removesSettingsEnv);
         if (name !== undefined) return blockSettingsEnvOverwrite(`${cmd} ${name}`);
-        const reach = args.find((a) => CONFIG_REACH_ENV.test(a));
+        const reach = names.find((a) => CONFIG_REACH_ENV.test(a));
         if (reach !== undefined) return blockConfigReach(`${cmd} ${reach}`);
-        const integer = args.find((a) => integers.has(a));
+        const integer = names.find((a) => integers.has(a));
         if (integer !== undefined) return blockIntegerValue(`${cmd} ${integer}`);
     }
+    // With no name, read fills REPLY and mapfile / readarray fill MAPFILE, and
+    // select puts the line it reads in REPLY. Options are not parsed to tell
+    // whether a name is given, so any of these is refused.
+    const filled = { read: 'REPLY', select: 'REPLY', mapfile: 'MAPFILE', readarray: 'MAPFILE' };
+    if (Object.hasOwn(filled, cmd) && integers.has(filled[cmd])) return blockIntegerValue(`${cmd} (${filled[cmd]})`);
     if ((cmd === 'for' || cmd === 'select') && removesSettingsEnv(args[0] ?? '')) {
         return blockSettingsEnvOverwrite(`${cmd} ${args[0]}`);
     }
@@ -2606,6 +2614,42 @@ function checkAssignedArithmetic(command, segments, integers) {
     return null;
 }
 
+// Two assignments the words above do not show, so they are found on the command
+// line itself. Bash reads a subscript with spaces (`a[HOME = 1]=x`,
+// `a=([HOME = 1]=x)`) as one, while the reader splits it at them. And
+// `${n:=value}` or `${n=value}` gives an integer variable its value (#251).
+const BEFORE_SUBSCRIPT = /[A-Za-z0-9_ \t\n;&|(]/;
+
+/** The refusal for a subscript assignment or an integer variable's default value on the line, or null. */
+function checkWrittenAssignments(command, integers) {
+    let refusal = null;
+    walkExpanded(command, (text, i, inDouble) => {
+        // a `$(...)` body is checked as a command of its own
+        if (text[i] === '$' && text[i + 1] === '(' && text[i + 2] !== '(') return closeParen(text, i + 2);
+        if (text[i] === '[' && !inDouble && (i === 0 || BEFORE_SUBSCRIPT.test(text[i - 1]))) {
+            const close = closeDelimiter(text, i + 1, '[', ']');
+            if (/^\+?=/.test(text.slice(close + 1, close + 3))) {
+                const expr = text.slice(i + 1, close);
+                refusal ??= checkArithmetic(expr, `[${expr}]=`);
+            }
+            return undefined;
+        }
+        EXPANDED_PARAMETER.lastIndex = i;
+        if (!EXPANDED_PARAMETER.test(text)) return undefined;
+        let j = EXPANDED_PARAMETER.lastIndex;
+        const name = text.slice(i + 2, j).replace(/^[!#]/, '');
+        if (!integers.has(name)) return undefined;
+        if (text[j] === '[') j = closeDelimiter(text, j + 1, '[', ']') + 1;
+        if (text[j] === ':') j++;
+        if (text[j] !== '=') return undefined;
+        const value = text.slice(j + 1, closeDelimiter(text, i + 2, '{', '}'));
+        const what = `\${${name}:=${value}}`;
+        refusal ??= /[$`]/.test(value) ? blockIntegerValue(what) : checkArithmetic(value, what);
+        return undefined;
+    });
+    return refusal;
+}
+
 /** Analyse a command line. Returns null if allowed, else { blocked, reason }. */
 export function checkCommand(command, state = {}) {
     if (MISREAD_ANSI_C.test(command)) {
@@ -2634,6 +2678,8 @@ export function checkCommand(command, state = {}) {
     }
     const assigned = checkAssignedArithmetic(command, segments, integers);
     if (assigned) return assigned;
+    const written = checkWrittenAssignments(command, state.integers);
+    if (written) return written;
     const substitutions = extractSubstitutions(command);
     for (const sub of substitutions) {
         const r = checkCommand(sub, state);
