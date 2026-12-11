@@ -546,6 +546,12 @@ const blocked = [
     ['echo ${a[HOME=3]}; git log -p', 'changes where git reads its global config'],
     ['echo "${a[HOME=3]:0:1}"; git log -p', 'changes where git reads its global config'],
     ['echo "${a[0]:HOME=1}"; git log -p', 'changes where git reads its global config'],
+    // a longer array name, a bracket or brace nested inside, and a subscript after a harmless one
+    ['arr[HOME=1]=x; git log -p', '`arr[HOME=1]=x` changes where git reads its global config'],
+    ['a[b[0]+HOME=1]=x; git log -p', '`a[b[0]+HOME=1]=x` changes where git reads its global config'],
+    ['a[0]=1; b[HOME=1]=x; git log -p', '`b[HOME=1]=x` changes where git reads its global config'],
+    ['echo ${a[b[0]+HOME=1]}; git log -p', 'changes where git reads its global config'],
+    ['echo ${x:${#y}+HOME=1}; git log -p', 'changes where git reads its global config'],
     // the time keyword runs assignments with no command as a statement (#254)
     ['time HOME=/tmp; git log -p', '`HOME=/tmp` changes where git reads its global config'],
     ['time -p HOME=/tmp; git log -p', '`HOME=/tmp` changes where git reads its global config'],
@@ -1811,6 +1817,12 @@ test('the new arithmetic rules leave ordinary lines alone (#249)', () => {
         "test -v x; [[ -v a[0] ]]; grep -v '[HOME]' README.md",
         'echo x[HOME]; git log -1',
         "echo '${a[HOME=3]}'; git log -1",
+        // text after a subscript, a pattern in an expansion and a data word are not arithmetic
+        'echo ${a[0]} "$HOME"; git log -1',
+        'echo ${x#HOME} ${x/PATH/y}; git log -1',
+        "grep -F '.[HOME]]=' README.md",
+        "grep -F '[HOME] mode=on' README.md",
+        'declare -i n; echo n; git log -1',
         'time X=1; git log -1',
         'env HOME=/tmp',
     ]) {

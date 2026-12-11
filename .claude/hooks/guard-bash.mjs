@@ -568,22 +568,22 @@ function closeDelimiter(text, j, open, close) {
 const EXPANDED_PARAMETER = /\$\{(?:[!#](?=[A-Za-z0-9_@*?$#!-]))?(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*?$#!-])/y;
 
 /**
- * The arithmetic parts of the `${` expansion at `i`: the subscript of `${a[i]}` (#253) and the
- * offset of `${name:offset}` or `${name:offset:length}`. `:-`, `:=`, `:+` and `:?` are
- * default-value forms whose word is not arithmetic.
+ * Adds to `found` the arithmetic parts of the `${` expansion at `i`: the subscript of `${a[i]}`
+ * (#253) and the offset of `${name:offset}` or `${name:offset:length}`. `:-`, `:=`, `:+` and `:?`
+ * are default-value forms whose word is not arithmetic.
  */
-function expansionArithmetic(text, i) {
+function expansionArithmetic(text, i, found) {
     EXPANDED_PARAMETER.lastIndex = i;
-    if (!EXPANDED_PARAMETER.test(text)) return [];
-    const found = [];
+    if (!EXPANDED_PARAMETER.test(text)) return;
     let j = EXPANDED_PARAMETER.lastIndex;
     if (text[j] === '[') {
-        const close = closeDelimiter(text, j + 1, '[', ']');
-        found.push(text.slice(j + 1, close));
+        const open = j + 1;
+        const close = closeDelimiter(text, open, '[', ']');
+        found.push(text.slice(open, close));
         j = close + 1;
     }
-    if (text[j] === ':' && !'-=+?'.includes(text[j + 1])) found.push(text.slice(j + 1, closeDelimiter(text, i + 2, '{', '}')));
-    return found;
+    const offset = j + 1;
+    if (text[j] === ':' && !'-=+?'.includes(text[offset])) found.push(text.slice(offset, closeDelimiter(text, i + 2, '{', '}')));
 }
 
 // `(( PATH = 1 ))` and `: $(( HOME = 1 ))` assign as `let PATH=1` does. The
@@ -606,7 +606,7 @@ function arithmeticExpressions(input) {
             return undefined;
         }
         if (text[i] === '$' && text[i + 1] === '{') {
-            found.push(...expansionArithmetic(text, i));
+            expansionArithmetic(text, i, found);
             return undefined;
         }
         if (text[i] !== '(' || text[i + 1] !== '(' || (inDouble && text[i - 1] !== '$')) return undefined;
@@ -2626,7 +2626,8 @@ export function checkCommand(command, state = {}) {
     const startedInProject = cwdInProject(state);
     // Kept on the state too, so read, printf -v or a loop giving one a value is refused.
     const integers = integerNames(segments);
-    state.integers = new Set([...(state.integers ?? []), ...integers]);
+    state.integers = new Set(state.integers);
+    for (const name of integers) state.integers.add(name);
     for (const expr of arithmeticExpressions(command)) {
         const r = checkArithmetic(expr, `((${expr}`);
         if (r) return r;
