@@ -54,16 +54,20 @@ changes (#134).
   `.claude/hooks/*.mjs` and `scripts/*.mjs`. Tests are never mutated.
 - **Which tests it runs:** [StrykerJS](https://stryker-mutator.io/) `@stryker-mutator/core` 10.0.0 with its
   built-in `command` test runner, so the tests stay plain `node --test` files. Hook files run against
-  `node --test .claude/hooks/tests/guard-bash.test.mjs .claude/hooks/tests/gate-refusal-corpus.test.mjs`; a
-  script `scripts/<name>.mjs` runs against `scripts/tests/<name>.test.mjs`, and a changed script without one
-  is reported. `.claude/hooks/tests/shell-reader.test.mjs` is never in a command: it pins the reader's
+  `node --test --import ./scripts/stop-at-first-failure.mjs .claude/hooks/tests/guard-bash.test.mjs
+  .claude/hooks/tests/gate-refusal-corpus.test.mjs`; a script `scripts/<name>.mjs` runs against
+  `scripts/tests/<name>.test.mjs`, and a changed script without one is reported. `.claude/hooks/tests/shell-reader.test.mjs` is never in a command: it pins the reader's
   sha256, so it fails for every mutant and would count each one as killed.
 - **No dependency:** Stryker is installed with `npm install --prefix <dir> --no-save --ignore-scripts
   @stryker-mutator/core@10.0.0`, outside the checkout; the repository has no `package.json`.
   `scripts/mutation-check.mjs` is dependency-free and `stryker.config.mjs` holds the Stryker settings.
 - **Result:** exit 0 means no new survivor, 1 a new survivor (each listed with a ready-to-fill ledger entry,
   and in the step summary under GitHub Actions) or changed lines the time budget did not reach, 2 the check
-  could not run. A full guard test run is about 30 s (42 s on the CI runner) and runs once per mutant.
+  could not run. A full guard test run is about 30 s (about 85 s on the CI runner) and runs once per mutant.
+- **Stopping early:** the hook command preloads `scripts/stop-at-first-failure.mjs`, so a hook test file
+  exits at its first failing test; the mutant is already caught (#256). The other test file still runs to
+  its end or its own first failure, and a survivor still pays for the full run. The temporary directories
+  of a stopped file are left in the system temporary directory. Normal test runs do not load it.
 - **Time budget:** a hook change of about 100 lines has about 300 mutants, which takes longer than the
   45-minute CI job may run; the first such pull request (#140) was cancelled with no result at all (#142).
   So a test command's changed lines are split into Stryker runs of about 20 lines (whole `git diff` ranges,

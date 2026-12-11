@@ -18,7 +18,7 @@ export default {
     commandRunner: {
         command:
             process.env.MUTATION_TEST_COMMAND ??
-            'node --test .claude/hooks/tests/guard-bash.test.mjs .claude/hooks/tests/gate-refusal-corpus.test.mjs',
+            'node --test --import ./scripts/stop-at-first-failure.mjs .claude/hooks/tests/guard-bash.test.mjs .claude/hooks/tests/gate-refusal-corpus.test.mjs',
     },
     // The command runner cannot tell which test covers which mutant.
     coverageAnalysis: 'off',
