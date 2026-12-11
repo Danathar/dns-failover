@@ -41,8 +41,8 @@ test('a failing test ends its own file, fails the run and leaves other files alo
     const r = node(FAILING, ['--test', '--import', PRELOAD, 'a.test.mjs', 'b.test.mjs']);
     assert.equal(r.status, 1, r.output);
     assert.deepEqual(r.ran, ['first', 'second', 'other'], r.output);
-    assert.match(r.output, /stopped at the first failing test: second/);
-    assert.match(r.output, /boom/);
+    // The thrown error itself, not the runner's ERR_TEST_FAILURE wrapper.
+    assert.match(r.output, /stopped at the first failing test: second\nError: boom\n/);
 });
 
 test('a passing run runs every test and exits 0', () => {

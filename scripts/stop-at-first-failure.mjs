@@ -11,7 +11,7 @@ import { afterEach } from 'node:test';
 if (process.env.NODE_TEST_CONTEXT) {
     afterEach((t) => {
         if (t.passed) return;
-        writeSync(2, `stopped at the first failing test: ${t.fullName}\n${t.error?.cause ?? t.error}\n`);
+        writeSync(2, `stopped at the first failing test: ${t.fullName}\n${t.error.cause ?? t.error}\n`);
         process.exit(1);
     });
 }
