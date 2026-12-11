@@ -146,7 +146,8 @@ Git commands that could run a program, or read or write a file:
   arithmetic command or expansion, even one that only reads them. That covers
   the legacy `$[ ]` form, a substring offset or length (`${x:HOME=1}`), the
   operands of a `[[ a -eq b ]]` number test, an array subscript (`a[HOME=1]=x`,
-  `a=([HOME=1]=x)`, `${a[HOME=1]}`, `test -v 'a[HOME=1]'`), and a descriptor
+  `a=([HOME=1]=x)`, `${a[HOME=1]}`, `test -v 'a[HOME=1]'`,
+  `wait -p 'a[HOME=1]'`), and a descriptor
   variable (`exec {HOME}>x`, `: {PATH}<<<x`) or its subscript. A nameref to one
   of them (`declare -n r=HOME`) is refused too, and so are assignments after
   the `time` keyword with no command (`time HOME=/tmp`), which bash runs as a

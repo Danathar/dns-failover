@@ -69,7 +69,7 @@
 //     command or expansion (`(( PATH = 1 ))`, `: $(( HOME = 1 ))`, `$[ HOME = 1 ]`,
 //     `${x:HOME=1}`, `[[ x=HOME=1 -eq 1 ]]`, an integer variable's value, an
 //     array subscript such as `a[HOME=1]=x`, `${a[HOME=1]}` or
-//     `test -v 'a[HOME=1]'`), as a descriptor variable (`exec {HOME}>x`), through
+//     `test -v 'a[HOME=1]'` or `wait -p 'a[HOME=1]'`), as a descriptor variable (`exec {HOME}>x`), through
 //     a nameref (`declare -n r=HOME; r=/tmp`) or after the `time` keyword
 //     (`time HOME=/tmp`). read, mapfile, readarray, printf -v, for and select
 //     giving an integer variable (`declare -i n`) a value are refused: bash
@@ -2344,9 +2344,13 @@ function checkSegment(words, state) {
     // getopt, which stops at the first operand and takes -p's value attached
     // (`-pPATH`), as the next word, or clustered after -f and -n (`-fnp PATH`).
     // A value taken from the next word is not that operand, so a later -p is
-    // still read; every -p value is checked.
+    // still read; every -p value is checked. The subscript of an array name is
+    // arithmetic, as in `a[HOME=1]=x`: `wait -n -p 'a[HOME=1]'` assigns HOME (#260).
     if (cmd === 'wait') {
         for (const name of waitNames(args)) {
+            const sub = subscriptOf(name);
+            const assigned = sub?.name ? checkArithmetic(sub.expr, `wait -p ${name}`) : null;
+            if (assigned) return assigned;
             if (removesSettingsEnv(name)) return blockSettingsEnvOverwrite(`wait -p ${name}`);
             if (CONFIG_REACH_ENV.test(name)) return blockConfigReach(`wait -p ${name}`);
         }

@@ -573,6 +573,10 @@ const blocked = [
     ["test -v 'a[HOME=1]'; git log -p", '`a[HOME=1]` changes where git reads its global config'],
     ["[ -v 'a[HOME=1]' ]; git log -p", '`a[HOME=1]` changes where git reads its global config'],
     ['[[ -v a[HOME=1] ]]; git log -p', '`a[HOME=1]` changes where git reads its global config'],
+    // the subscript of the array name wait -p assigns is arithmetic too (#260)
+    ["wait -n -p 'a[HOME=1]'; git log -p", '`wait -p a[HOME=1]` changes where git reads its global config'],
+    ["wait -fnp'a[PATH=1]'; git log -1", '`wait -p a[PATH=1]` changes where git reads its global config'],
+    ["wait -p job -p 'arr[b[0]+XDG_CONFIG_HOME=1]'; git log -p", '`wait -p arr[b[0]+XDG_CONFIG_HOME=1]` changes where'],
     ['echo ${a[HOME=3]}; git log -p', 'changes where git reads its global config'],
     ['echo "${a[HOME=3]:0:1}"; git log -p', 'changes where git reads its global config'],
     ['echo "${a[0]:HOME=1}"; git log -p', 'changes where git reads its global config'],
