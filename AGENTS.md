@@ -204,8 +204,8 @@ still apply to the pull request; this section only removes the question.
   guards secrets, signing keys, permissions, the agents' own safety rules (the
   command-refusal list, hooks, `.claude/settings.json`, `policies/`,
   `scripts/check-policies.mjs`), or anything this file
-  or the security docs say must not be loosened or weakened (a hard rule, a
-  fail-safe, the image's security model). Nor does it cover turning a check off
+  or the security docs say must not be loosened or weakened (a hard rule or a
+  fail-safe; see `docs/security/SECURITY-AI.md`). Nor does it cover turning a check off
   or adding an exception or allow-list entry: those still go to the owner.
 - **Waiting for the next scheduled run.** When the fix for a failing
   scheduled or nightly run has merged and only the next scheduled run can

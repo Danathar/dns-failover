@@ -15,7 +15,7 @@ Agents open pull requests against `Danathar/dns-failover` only
 | ---- | --------- | ------------- |
 | 1 critical | Propose a change in a pull request when the owner asked for it, and run the required commands. The required checks and the hive's reviewer are the gate, except for `.github/rulesets/` and `.github/CODEOWNERS`, which wait for the owner to merge. | Merge it itself, change it as part of unrelated work, or edit files that bound agents (`AGENTS.md`, `.claude/settings.json`, `.claude/hooks/`, `policies/`, `scripts/check-policies.mjs`, `risk-config.json`, `renovate.json`, `.github/CODEOWNERS`, `.github/rulesets/`, `.github/workflows/`) at all unless the owner told it to. |
 | 2 high | Open a pull request with the required commands run and reported; the required checks and the hive's reviewer are the gate. | Merge it itself. |
-| 3 standard | Open a pull request; the required checks and the hive's reviewer are the gate. | Skip or loosen a failing check, or use a docs-only change to hide a change to a command users run as root. |
+| 3 standard | Open a pull request; the required checks and the hive's reviewer are the gate. | Skip or loosen a failing check (except as `AGENTS.md` "Narrowing a check so a fix can land" allows), or use a docs-only change to hide a change to a command users run as root. |
 
 Tier is by what the change can break, and the highest tier any touched path
 matches applies, raised by the rules in "Raise the tier" in
