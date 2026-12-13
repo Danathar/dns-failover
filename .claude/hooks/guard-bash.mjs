@@ -54,7 +54,9 @@
 //     the checkout (`/dev/null`, `~/x`, `$PWD/x`, `../x`). git diffs two operands as
 //     plain files with no flag at all. After a folder change out of the
 //     checkout (cd, pushd, `git -C`, `env -C`, a wrapper) a relative path is
-//     outside it too: every path after `--`, and two or more operands.
+//     outside it too: every path after `--`, and two or more operands. From
+//     there `git diff` is refused whatever its operands, as `git log` is
+//     (below), unless `git -C` brings git back inside.
 //   - `git log` and `git show` from a shell or wrapper that has left the
 //     checkout (cd, pushd, `env -C`, a session directory outside it), also
 //     inside a substitution, unless `git -C` brings git back inside: they
@@ -679,6 +681,8 @@ function leavesProject(path, dir, away) {
  * `git diff` is pre-approved and prints whole files: two operands that are not
  * both in a repository's index are diffed as plain files, with no --no-index.
  * So no operand may name a secret file or a path outside the checkout.
+ * The whole command is refused too when it runs from a folder outside the
+ * checkout, or one this hook cannot place inside it, whatever its operands.
  */
 function checkGitDiff(rest, chdirs, state) {
     const operands = [];
@@ -718,6 +722,13 @@ function checkGitDiff(rest, chdirs, state) {
             }
         }
     }
+    // With no path to read, git diff still reads the repository of the folder
+    // it runs in and that repository's configuration, which can name a program
+    // to run (`eval 'cd ..'; git diff --stat`). So, as for git log, a shell or
+    // wrapper that has left the checkout may not run it there, unless
+    // `git -C` brings git back inside. Unlike git log, a `git -C` that leads
+    // outside is refused even from a shell still inside the checkout.
+    if (away) return blockOutsideCheckout('diff', state);
     return null;
 }
 
@@ -828,6 +839,11 @@ function checkGitHistory(sub, chdirs, state) {
     if (cwdInProject(state) && !(state.linking && chdirs.length > 0)) return null;
     const dir = gitDirectory(chdirs, state);
     if (dir !== null && pathInProject(dir)) return null;
+    return blockOutsideCheckout(sub, state);
+}
+
+/** The refusal for a git subcommand that would read a repository outside the checkout. */
+function blockOutsideCheckout(sub, state) {
     return block(
         `Blocked: \`git ${sub}\` run from a folder outside the checkout, or one this hook cannot place inside it ` +
             '(a cd, pushd or wrapper on this line, or a cd from an earlier call); git reads that folder\'s repository ' +
