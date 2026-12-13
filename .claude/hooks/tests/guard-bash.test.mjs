@@ -1622,6 +1622,7 @@ test('a command this hook checks is refused behind systemd-run, whatever its arg
         ['systemd-run --user -P git diff -- .bashrc .ssh/id_ed25519', /`git diff` naming/],
         ['systemd-run --user -P --working-directory=/tmp git diff -- x .env', /`git diff` naming/],
         ['systemd-run --user -P -p WorkingDirectory=/tmp git diff -- x .env', /`git diff` naming/],
+        ['systemd-run --user -P --setenv=HOME=/tmp git diff', /`git diff` run from a folder outside/],
         ['systemd-run --user -P -d git log -1', /`git log` run from a folder outside/],
         ["systemd-run --user -P sh -c 'git log -1'", /`git log` run from a folder outside/],
         ['nice /usr/bin/systemd-run --user -P git log -1', /`git log` run from a folder outside/],
@@ -1632,7 +1633,6 @@ test('a command this hook checks is refused behind systemd-run, whatever its arg
         assert.match(r.stderr, first, command);
     }
     for (const command of [
-        'systemd-run --user -P --setenv=HOME=/tmp git diff',
         'systemd-run --user -P -d git status',
         'systemd-run --user -P /usr/bin/git status',
         "systemd-run --user -P sh -c 'git status'",
