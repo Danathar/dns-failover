@@ -180,7 +180,7 @@ Git commands that could run a program, or read or write a file:
   `--root`) or `find -execdir`. From there, or with `git -C` leading outside,
   `git diff` is refused whatever its operands, even with no path at all
   (`eval 'cd ..'; git diff --stat`), since it still reads that folder's
-  repository and configuration; pytest and relative container mounts are
+  repository and configuration, unless `git -C` brings git back inside; pytest and relative container mounts are
   refused after such a move too. On a line that mentions `ln`, `mv` or `cp`, a
   `git -C` folder is not followed either (so `git -C t log` is refused), and
   pytest may not name a test path (`ln -s /tmp t; pytest t`). `git log` and
