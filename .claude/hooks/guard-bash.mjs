@@ -57,6 +57,9 @@
 //     outside it too: every path after `--`, and two or more operands. From
 //     there `git diff` is refused whatever its operands, as `git log` is
 //     (below), unless `git -C` brings git back inside.
+//   - shellcheck, and a shell without -c (the pre-approved `bash -n`), with an
+//     operand, an option's =VALUE or a `<` stdin file naming one of the same
+//     secret files: they print lines of the files they read.
 //   - `git log` and `git show` from a shell or wrapper that has left the
 //     checkout (cd, pushd, `env -C`, a session directory outside it), also
 //     inside a substitution, unless `git -C` brings git back inside: they
@@ -651,6 +654,30 @@ const EXCLUDE_PATHSPEC = /^:(?:[!^]|\((?:[^)]*,)?exclude[,)])/;
 function namesSecretFile(word) {
     const path = word.slice(word.lastIndexOf(':') + 1).replace(/^\([^)]*\)/, '');
     return SECRET_FILE.test(basename(path).replace(/\*+$/, ''));
+}
+
+/**
+ * A program pre-approved in .claude/settings.json that prints lines of the
+ * files it reads: shellcheck quotes each line it flags (`TOKEN=value` in a
+ * `.env`), and `bash -n` prints the line it cannot parse. The secret-file
+ * rule `git diff` follows holds for them too: no word may name a secret file,
+ * as an operand or an option's `=VALUE`, nor may stdin (`< .env`).
+ */
+function checkSecretFileRead(what, args, stdinFrom) {
+    const words = args.map((a) => (a.startsWith('-') && a.includes('=') ? a.slice(a.indexOf('=') + 1) : a));
+    if (stdinFrom !== undefined) words.push(stdinFrom);
+    for (const word of words) {
+        spend();
+        const forms = braceForms(word);
+        if (forms === null) return block(`Blocked: \`${what} ${word}\` has more brace forms than this hook reads.`);
+        if (forms.some(namesSecretFile)) {
+            return block(
+                `Blocked: \`${what}\` reading \`${word}\`, a file that can hold secrets (.env, .env.*, .netrc, keys); ` +
+                    `${what} prints lines of the files it reads. Leave that file out.`
+            );
+        }
+    }
+    return null;
 }
 
 /** The folder git runs in after its `-C` options, or null when this hook cannot tell. */
@@ -2390,6 +2417,7 @@ function checkSegment(words, state) {
         return args.some(isProtected) ? blockProtected(`Sourcing ${args.find(isProtected)}`) : null;
     }
     if (cmd === 'find') return checkFindExec(args, here);
+    if (cmd === 'shellcheck') return checkSecretFileRead(cmd, args, stdinFrom);
     if (SHELLS.has(cmd)) {
         // `bash -n` is pre-approved in .claude/settings.json because -n parses a
         // script without running it, but a later `+n` or `+o noexec` turns -n off
@@ -2426,6 +2454,10 @@ function checkSegment(words, state) {
             if (r) return r;
         }
         if (scripts.length) return null;
+        // Without -c the shell reads its script from an operand or stdin, and
+        // prints the lines it cannot parse, under `bash -n` with no prompt.
+        const secret = checkSecretFileRead(cmd, args, stdinFrom);
+        if (secret) return secret;
         // `bash -n file` only parses the file; any other shell invocation runs it.
         const syntaxOnly = args.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a));
         const target = args.find(isProtected);

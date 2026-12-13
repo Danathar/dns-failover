@@ -12,7 +12,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -2302,14 +2302,54 @@ const diffAllowed = [
     'cd tests && git diff --stat HEAD',
 ];
 
-for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed]) {
+// shellcheck and `bash -n` are pre-approved and print lines of the files they
+// read (shellcheck quotes each line it flags, `bash -n` the line it cannot
+// parse), so the secret-file rule of `git diff` holds for them too (#266).
+const checkerSecretBlocked = [
+    ...[
+        '.env', 'sub/.env.local', '.netrc', 'tls/server.pem', 'server.key', '~/.ssh/id_rsa', '~/.ssh/id_ed25519',
+        "'.env*'", '{README.md,.env}',
+    ].flatMap((name) => [
+        [`shellcheck ${name}`, SECRET],
+        [`shellcheck -x -s bash README.md ${name}`, SECRET],
+        // a wildcard or brace beside -n is refused earlier, for +n
+        [`bash -n ${name}`, /[{*]/.test(name) ? 'only parses a script' : SECRET],
+        [`sh -n ${name}`, /[{*]/.test(name) ? 'only parses a script' : SECRET],
+    ]),
+    ['shellcheck --rcfile=.env install-dns-failover.sh', SECRET],
+    ['shellcheck - < .env', SECRET],
+    ['bash -n < ~/.ssh/id_ed25519', SECRET],
+    ['bash -s < .env', SECRET],
+    ['bash .env', SECRET],
+    ['/usr/bin/shellcheck .env', SECRET],
+    ['timeout 5 shellcheck .env', SECRET],
+    ['git status; bash -n .netrc', SECRET],
+    [`shellcheck x{${'{a,b}'.repeat(12)}`, 'more brace forms'],
+    [`bash -s < x{${'{a,b}'.repeat(12)}`, 'more brace forms'],
+];
+
+const checkerSecretAllowed = [
+    'shellcheck install-dns-failover.sh tailscale-dns-failover/install.sh tests/e2e/run.sh',
+    'shellcheck -x -s bash --severity=warning tests/e2e/run.sh',
+    'shellcheck - < tests/e2e/run.sh',
+    'bash -n install-dns-failover.sh',
+    'bash -n tests/e2e/run.sh',
+    'sh -n tailscale-dns-failover/install.sh',
+    // names that only look like secret files
+    'shellcheck environment.sh key.sh id_rsa.pub.sh .envrc',
+    'bash -n .envrc',
+    // under -c the next word is $0, not a file the shell reads
+    "bash -c 'echo hi' .env",
+];
+
+for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed]) {
     test(`allows: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 0, `expected allow, got ${r.status}: ${r.stderr}`);
     });
 }
 
-for (const [command, fragment] of [...blocked, ...hostBlocked, ...wrapperBlocked, ...diffBlocked]) {
+for (const [command, fragment] of [...blocked, ...hostBlocked, ...wrapperBlocked, ...diffBlocked, ...checkerSecretBlocked]) {
     test(`blocks: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 2, `expected block, got ${r.status}`);
@@ -2522,4 +2562,33 @@ test('the systemd-run refusal says why it cannot place the command (#217)', () =
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /systemd-run starts its command in a folder its options pick, or as a service in the home folder, without the GIT_CONFIG_\* settings env in \.claude\/settings\.json/);
     assert.match(r.stderr, /so no check here can place what it reads\. Run the command directly\./);
+});
+
+// Every `Bash(PREFIX:*)` rule in .claude/settings.json runs with no prompt.
+// One that prints the files it is given must be refused on each secret file
+// shape, so a newly pre-approved checker cannot reopen #266. A prefix that
+// prints only names, or only what git already holds, is listed with why.
+const PRINTS_NO_FILE_CONTENT = new Map([
+    ['git status', 'prints file names and states only'],
+    ['git ls-files', 'prints file names only'],
+    ['git log', 'prints only what is committed; a secret file is kept out of commits by .gitignore and review'],
+    ['git show', 'prints only what is committed or staged, as git log'],
+    ['python3 -m pytest', 'collects only Python test files and reports any other file by name'],
+]);
+
+test('every pre-approved Bash prefix is refused on a secret file, or listed as printing no file content', () => {
+    const settingsFile = fileURLToPath(new URL('../../settings.json', import.meta.url));
+    const { allow } = JSON.parse(readFileSync(settingsFile, 'utf8')).permissions;
+    const prefixes = allow.map((r) => /^Bash\((.+):\*\)$/.exec(r)?.[1]).filter(Boolean);
+    assert.ok(prefixes.includes('shellcheck') && prefixes.includes('bash -n'), `prefixes read: ${prefixes}`);
+    for (const prefix of PRINTS_NO_FILE_CONTENT.keys()) {
+        assert.ok(prefixes.includes(prefix), `${prefix} is listed but no longer pre-approved; drop it from the list`);
+    }
+    for (const prefix of prefixes) {
+        if (PRINTS_NO_FILE_CONTENT.has(prefix)) continue;
+        for (const file of ['.env', '.env.local', '.netrc', 'server.pem', 'tls/server.key', '~/.ssh/id_ed25519']) {
+            const r = run(`${prefix} ${file}`);
+            assert.equal(r.status, 2, `\`${prefix} ${file}\` is pre-approved and was not refused: ${r.stderr}`);
+        }
+    }
 });
