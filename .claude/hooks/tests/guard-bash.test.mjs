@@ -1530,7 +1530,8 @@ test('pytest is refused when the payload says the shell is outside the project',
 
 test('git diff paths are read from the folder the payload says the shell is in', () => {
     assert.equal(run('git diff -- a b', 'Bash', { cwd: '/etc' }).status, 2);
-    assert.equal(run(`git diff -- ${PROJECT}/README.md`, 'Bash', { cwd: '/etc' }).status, 0);
+    // A path inside the checkout is still read from a folder outside it, whose repository git uses.
+    assert.equal(run(`git diff -- ${PROJECT}/README.md`, 'Bash', { cwd: '/etc' }).status, 2);
     assert.equal(run(`git -C ${PROJECT} diff -- README.md`, 'Bash', { cwd: '/etc' }).status, 0);
     assert.equal(run('git diff -- ../README.md', 'Bash', { cwd: join(PROJECT, 'tests') }).status, 0);
 });
@@ -2272,6 +2273,16 @@ const diffBlocked = [
         // over-refused: a line that leaves the project re-reads its substitutions from outside
         'x=$(git diff -- README.md); cd /etc',
     ].map((command) => [command, OUTSIDE]),
+    // With no path to read, git diff still reads the repository and configuration
+    // of the folder it runs in, so it is refused there as git log is.
+    ...[
+        'cd /etc && git diff --stat HEAD',
+        'cd /etc && git diff HEAD@{1}',
+        'cd /etc && git diff',
+        'git -C ../wt diff --stat',
+        "eval 'cd ..'; git diff --stat",
+        'popd; git diff',
+    ].map((command) => [command, '`git diff` run from a folder outside the checkout']),
 ];
 
 const diffAllowed = [
@@ -2288,9 +2299,7 @@ const diffAllowed = [
     'cd tests && git diff -- a b',
     'cd tests && git diff -- ../README.md',
     'git -C tests diff -- ../README.md',
-    'cd /etc && git diff --stat HEAD',
-    'cd /etc && git diff HEAD@{1}',
-    'git -C ../wt diff --stat',
+    'cd tests && git diff --stat HEAD',
 ];
 
 for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed]) {

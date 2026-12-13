@@ -178,12 +178,13 @@ Git commands that could run a program, or read or write a file:
   command run through
   `env -C`, `env --chdir`, `chroot`, `nsenter`, `unshare -w` (or `--wd`, `-R`,
   `--root`) or `find -execdir`. From there, or with `git -C` leading outside,
-  `git diff` may not name a relative path after `--`, or give two or more
-  operands; pytest and relative container mounts are refused after such a move
-  too. On a line that mentions `ln`, `mv` or `cp`, a `git -C` folder is not
-  followed either (so `git -C t log` is refused), and pytest may not name a
-  test path (`ln -s /tmp t; pytest t`). `git log` and `git show` are refused
-  from a shell or wrapper that has left
+  `git diff` is refused whatever its operands, even with no path at all
+  (`eval 'cd ..'; git diff --stat`), since it still reads that folder's
+  repository and configuration; pytest and relative container mounts are
+  refused after such a move too. On a line that mentions `ln`, `mv` or `cp`, a
+  `git -C` folder is not followed either (so `git -C t log` is refused), and
+  pytest may not name a test path (`ln -s /tmp t; pytest t`). `git log` and
+  `git show` are refused from a shell or wrapper that has left
   the checkout, unless `git -C` brings git back inside. `systemd-run`, `flatpak-spawn` or `bwrap` in
   front of a command the hook checks is refused whatever their arguments, and so
   is a command string one of their arguments carries (`script -qc '...'`,

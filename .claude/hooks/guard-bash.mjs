@@ -718,6 +718,19 @@ function checkGitDiff(rest, chdirs, state) {
             }
         }
     }
+    // With no path to read, git diff still reads the repository of the folder
+    // it runs in and that repository's configuration, which can name a program
+    // to run (`eval 'cd ..'; git diff --stat`). So, as for git log, a shell or
+    // wrapper that has left the checkout may not run it there, unless
+    // `git -C` brings git back inside.
+    if (away) {
+        return block(
+            'Blocked: `git diff` run from a folder outside the checkout, or one this hook cannot place inside it ' +
+                '(a cd, pushd or wrapper on this line, or a cd from an earlier call); git reads that folder\'s ' +
+                'repository and configuration, which can make it run a program. Change back to the checkout by its ' +
+                'full path as a call of its own, then run git.'
+        );
+    }
     return null;
 }
 
