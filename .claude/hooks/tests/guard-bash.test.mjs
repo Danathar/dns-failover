@@ -2335,6 +2335,9 @@ const checkerSecretBlocked = [
     ['bash -n -- .env -c x', SECRET],
     ['sh -n .env -c x', SECRET],
     ['bash -n .netrc -c :', SECRET],
+    ['bash --rcfile x -c \'systemctl stop dnsmasq\'', '`systemctl stop`'],
+    ['bash --init-file x -c \'git push --force origin main\'', '`git push --force`'],
+    ['sh -n x -c \'systemctl stop dnsmasq\'', '`systemctl stop`'],
     [`shellcheck x{${'{a,b}'.repeat(12)}`, 'more brace forms'],
     [`bash -s < x{${'{a,b}'.repeat(12)}`, 'more brace forms'],
 ];

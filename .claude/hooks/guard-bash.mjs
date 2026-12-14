@@ -705,14 +705,16 @@ function checkSecretFileRead(what, args, stdinFrom, refuseExpansion = false) {
  * Index of the shell's `-c` option, or -1. A shell stops reading options at its
  * first operand or `--`; a later `-c` is only a positional parameter, and the
  * operand is the script file (`bash -n .env -c x` parses .env, #266). `-o`/`-O`
- * (also `+o`, `+O`, or ending a cluster) take the next word as their value.
+ * (also `+o`, `+O`, or ending a cluster), `--rcfile` and `--init-file` take the
+ * next word as their value. Only the secret-file check relies on this scan; the
+ * -c script check looks at every -c anywhere, so it fails closed.
  */
 function leadingCIndex(args) {
     for (let i = 0; i < args.length; i++) {
         const a = args[i];
         if (a === '--' || !/^[-+]/.test(a) || a.length === 1) return -1;
         if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(a)) return i;
-        if (/[oO]$/.test(a) && !a.startsWith('--')) i++;
+        if (a === '--rcfile' || a === '--init-file' || (/[oO]$/.test(a) && !a.startsWith('--'))) i++;
     }
     return -1;
 }
@@ -2478,7 +2480,7 @@ function checkSegment(words, state) {
         let scripts;
         if (cmd === 'fish') scripts = fishScripts(args);
         else {
-            const c = leadingCIndex(args);
+            const c = args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
             const script = c === -1 ? undefined : args.slice(c + 1).find((a) => !a.startsWith('-'));
             scripts = script === undefined ? [] : [script];
         }
@@ -2490,7 +2492,9 @@ function checkSegment(words, state) {
             const r = checkCommand(script, nested());
             if (r) return r;
         }
-        if (scripts.length) return null;
+        // A -c after the first operand is only a positional parameter: the operand
+        // is the script file, read (and printed on a parse error) like any other.
+        if (scripts.length && leadingCIndex(args) !== -1) return null;
         // Without -c the shell reads its script from an operand or stdin, and
         // prints the lines it cannot parse, under `bash -n` with no prompt.
         const secret = checkSecretFileRead(cmd, args, stdinFrom);
