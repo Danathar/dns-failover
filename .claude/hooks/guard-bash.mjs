@@ -57,6 +57,9 @@
 //     outside it too: every path after `--`, and two or more operands. From
 //     there `git diff` is refused whatever its operands, as `git log` is
 //     (below), unless `git -C` brings git back inside.
+//   - shellcheck, and a shell without -c (the pre-approved `bash -n`), with an
+//     operand, an option's =VALUE or a `<` stdin file naming one of the same
+//     secret files: they print lines of the files they read.
 //   - `git log` and `git show` from a shell or wrapper that has left the
 //     checkout (cd, pushd, `env -C`, a session directory outside it), also
 //     inside a substitution, unless `git -C` brings git back inside: they
@@ -651,6 +654,74 @@ const EXCLUDE_PATHSPEC = /^:(?:[!^]|\((?:[^)]*,)?exclude[,)])/;
 function namesSecretFile(word) {
     const path = word.slice(word.lastIndexOf(':') + 1).replace(/^\([^)]*\)/, '');
     return SECRET_FILE.test(basename(path).replace(/\*+$/, ''));
+}
+
+/** Whether a path has a glob character in its last part that a literal `.sh`/`.bash` ending, off a dotfile, does not bound. */
+function unsafeGlob(path) {
+    const name = basename(path);
+    if (!/[*?[]/.test(name)) return false;
+    return name.startsWith('.') || !/\.(?:sh|bash)$/.test(name);
+}
+
+/**
+ * A program pre-approved in .claude/settings.json that prints lines of the
+ * files it reads: shellcheck quotes each line it flags (`TOKEN=value` in a
+ * `.env`), and `bash -n` prints the line it cannot parse. The secret-file
+ * rule `git diff` follows holds for them too: no word may name a secret file,
+ * as an operand or an option's `=VALUE`, nor may stdin (`< .env`). A word
+ * bash expands first is refused too: always for the `<` stdin word (bash
+ * expands `< .e*` and `< $F` before the program reads it, and the `-n` check
+ * of the shell branch scans only the arguments), and with `refuseExpansion`
+ * (shellcheck) for every argument.
+ */
+function checkSecretFileRead(what, args, stdinFrom, refuseExpansion = false) {
+    const words = args.map((a) => [
+        a.startsWith('-') && a.includes('=') ? a.slice(a.indexOf('=') + 1) : a,
+        refuseExpansion,
+    ]);
+    if (stdinFrom !== undefined) words.push([stdinFrom, true]);
+    for (const [word, refuse] of words) {
+        spend();
+        const forms = braceForms(word);
+        if (forms === null) return block(`Blocked: \`${what} ${word}\` has more brace forms than this hook reads.`);
+        // Bash expands `$VAR`, `$(...)` and backticks before the program reads the
+        // file, and a glob such as `.e*`, `.en?` or `tls/*` may match a secret
+        // file; the literal word names none. Only a glob ending in a literal
+        // `.sh` or `.bash` (not a dotfile) is left, as `tests/*.sh`.
+        const expands = refuse && (/[$`]/.test(word) || forms.some((f) => unsafeGlob(f)));
+        if (expands) {
+            return block(
+                `Blocked: \`${what}\` reading \`${word}\`, a word bash expands before ${what} reads it ($VAR, $(...), backticks, ` +
+                    `or a glob not ending in a literal .sh or .bash); it may name a file that can hold secrets, and ${what} ` +
+                    'prints lines of the files it reads. Name each file.'
+            );
+        }
+        if (forms.some(namesSecretFile)) {
+            return block(
+                `Blocked: \`${what}\` reading \`${word}\`, a file that can hold secrets (.env, .env.*, .netrc, keys); ` +
+                    `${what} prints lines of the files it reads. Leave that file out.`
+            );
+        }
+    }
+    return null;
+}
+
+/**
+ * Index of the shell's `-c` option, or -1. A shell stops reading options at its
+ * first operand or `--`; a later `-c` is only a positional parameter, and the
+ * operand is the script file (`bash -n .env -c x` parses .env, #266). `-o`/`-O`
+ * (also `+o`, `+O`, or ending a cluster), `--rcfile` and `--init-file` take the
+ * next word as their value. Only the secret-file check relies on this scan; the
+ * -c script check looks at every -c anywhere, so it fails closed.
+ */
+function leadingCIndex(args) {
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a === '--' || !/^[-+]/.test(a) || a.length === 1) return -1;
+        if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(a)) return i;
+        if (a === '--rcfile' || a === '--init-file' || (/[oO]$/.test(a) && !a.startsWith('--'))) i++;
+    }
+    return -1;
 }
 
 /** The folder git runs in after its `-C` options, or null when this hook cannot tell. */
@@ -2390,6 +2461,7 @@ function checkSegment(words, state) {
         return args.some(isProtected) ? blockProtected(`Sourcing ${args.find(isProtected)}`) : null;
     }
     if (cmd === 'find') return checkFindExec(args, here);
+    if (cmd === 'shellcheck') return checkSecretFileRead(cmd, args, stdinFrom, true);
     if (SHELLS.has(cmd)) {
         // `bash -n` is pre-approved in .claude/settings.json because -n parses a
         // script without running it, but a later `+n` or `+o noexec` turns -n off
@@ -2425,7 +2497,14 @@ function checkSegment(words, state) {
             const r = checkCommand(script, nested());
             if (r) return r;
         }
-        if (scripts.length) return null;
+        // A -c after the first operand is only a positional parameter: the operand
+        // is the script file, read (and printed on a parse error) like any other.
+        if (scripts.length && leadingCIndex(args) !== -1) return null;
+        // Without -c the shell reads its script from an operand or stdin, and
+        // prints the lines it cannot parse, under `bash -n` with no prompt.
+        // The stdin word is refused when bash expands it (`bash -n < .e*`).
+        const secret = checkSecretFileRead(cmd, args, stdinFrom);
+        if (secret) return secret;
         // `bash -n file` only parses the file; any other shell invocation runs it.
         const syntaxOnly = args.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a));
         const target = args.find(isProtected);

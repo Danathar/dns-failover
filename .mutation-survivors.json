@@ -238,6 +238,13 @@
             "original": "/^([^=]*\\[[^=]*\\]\\+?)=/",
             "replacement": "/([^=]*\\[[^=]*\\]\\+?)=/",
             "reason": "Harmless over-refusal: exec() returns the leftmost match, so wherever the anchored pattern matches the unanchored one returns the same capture. It differs only for a command word with an `=` before a subscript that is not an assignment (`./x=PATH[0]=y`), which it would refuse as well."
+        },
+        {
+            "file": ".claude/hooks/guard-bash.mjs",
+            "mutator": "ConditionalExpression",
+            "original": "a.length === 1",
+            "replacement": "false",
+            "reason": "leadingCIndex: not a weakening. Only a lone `-` or `+` reaches it. A lone `-` ends a shell's options like `--`; with the check gone the scan reads on, and the next word is the script file name in real bash, so a later `-c` it finds is that file name (`bash -n - -c x .env` reads a file named -c, not .env). A lone `+` under -n is refused first by the +n check, and without -n bash is not pre-approved. The secret-file skip it allows only covers a read bash does not make."
         }
     ]
 }

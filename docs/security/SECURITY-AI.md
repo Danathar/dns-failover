@@ -98,6 +98,13 @@ The host rule and the tools around it:
   `bash -n` with a word that could turn the syntax-only mode off, and `xargs`
   running anything outside a short list of read-only commands, because its
   arguments arrive at run time.
+- `shellcheck`, and a shell run without `-c` (the pre-approved `bash -n`), with
+  an operand, an option's `=VALUE` or a `<` stdin file that names a file that
+  can hold secrets (the `git diff` list below). shellcheck quotes the lines it
+  flags and `bash -n` prints the line it cannot parse, so either can show a
+  token. A test reads `.claude/settings.json` and refuses every pre-approved
+  `Bash(PREFIX:*)` rule on each secret file shape, unless the rule is listed as
+  printing no file content.
 - `gh` writes that do not name `Danathar/dns-failover` (section 6), including
   changing `gh api` calls to other paths, unknown `gh` command groups, GraphQL
   mutations, and a new pull request without `--base main` and `--head <branch>`.
@@ -243,8 +250,8 @@ permits nothing: `AGENTS.md` and this policy still apply.
 - Many commands run from outside the checkout, such as `git status` after a
   `cd` out of it. A `CDPATH` set outside the command line, such as in a shell
   profile, is not seen, nor is a link to an existing folder replaced by a
-  program other than `ln`, `mv` or `cp`, such as `install`, `rsync` or `tar`. The secret-file rule covers `git diff` operands only, not
-  other ways to print a file.
+  program other than `ln`, `mv` or `cp`, such as `install`, `rsync` or `tar`. The secret-file rule covers `git diff`, `shellcheck` and a
+  shell's operands, not other ways to print a file (`cat` is not pre-approved and asks first).
 
 `.claude/settings.json` pre-approves none of the `git branch`, `git blame`,
 `skopeo` or `gh` commands above. `KNOWN_GAPS` in
