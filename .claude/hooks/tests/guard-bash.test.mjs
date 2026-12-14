@@ -233,7 +233,6 @@ const allowed = [
     'git diff $(git merge-base HEAD origin/main) monitor.py',
     'diff <(git show origin/main:monitor.py) monitor.py',
     'git diff `git merge-base HEAD origin/main` -- monitor.py',
-    'shellcheck $(git ls-files "*.sh") monitor.py',
     'wc -l $((1+2)) monitor.py',
     "bash <<'EOF'\necho harmless `date`\nEOF",
     'cat monitor.py | head -3',
@@ -2318,6 +2317,14 @@ const checkerSecretBlocked = [
     ]),
     ['shellcheck --rcfile=.env install-dns-failover.sh', SECRET],
     ['shellcheck - < .env', SECRET],
+    // words bash expands to a secret file before shellcheck reads it
+    ...['.e*', '.en?', '.[e]nv', 'tls/*', '~/.ssh/id_*', '"$F"', '$F', '${F}', '$(echo .env)', '`echo .env`', '.env*.sh', 'tests/*'].map(
+        (word) => [`shellcheck ${word}`, 'expands before shellcheck reads it']
+    ),
+    ['shellcheck - < .e*', 'expands before shellcheck reads it'],
+    ['shellcheck - < "$F"', 'expands before shellcheck reads it'],
+    ['shellcheck --rcfile=.e* install-dns-failover.sh', 'expands before shellcheck reads it'],
+    ['shellcheck $(git ls-files "*.sh") monitor.py', 'expands before shellcheck reads it'],
     ['bash -n < ~/.ssh/id_ed25519', SECRET],
     ['bash -s < .env', SECRET],
     ['bash .env', SECRET],
@@ -2332,6 +2339,8 @@ const checkerSecretAllowed = [
     'shellcheck install-dns-failover.sh tailscale-dns-failover/install.sh tests/e2e/run.sh',
     'shellcheck -x -s bash --severity=warning tests/e2e/run.sh',
     'shellcheck - < tests/e2e/run.sh',
+    // a glob that ends in a literal .sh or .bash cannot match a secret file
+    'shellcheck tests/*.sh *.bash tests/e2e/?un.sh',
     'bash -n install-dns-failover.sh',
     'bash -n tests/e2e/run.sh',
     'sh -n tailscale-dns-failover/install.sh',

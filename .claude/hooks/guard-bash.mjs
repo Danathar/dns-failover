@@ -656,20 +656,41 @@ function namesSecretFile(word) {
     return SECRET_FILE.test(basename(path).replace(/\*+$/, ''));
 }
 
+/** Whether a path has a glob character in its last part that a literal `.sh`/`.bash` ending, off a dotfile, does not bound. */
+function unsafeGlob(path) {
+    const name = basename(path);
+    if (!/[*?[]/.test(name)) return false;
+    return name.startsWith('.') || !/\.(?:sh|bash)$/.test(name);
+}
+
 /**
  * A program pre-approved in .claude/settings.json that prints lines of the
  * files it reads: shellcheck quotes each line it flags (`TOKEN=value` in a
  * `.env`), and `bash -n` prints the line it cannot parse. The secret-file
  * rule `git diff` follows holds for them too: no word may name a secret file,
- * as an operand or an option's `=VALUE`, nor may stdin (`< .env`).
+ * as an operand or an option's `=VALUE`, nor may stdin (`< .env`). With
+ * `refuseExpansion` (shellcheck; `bash -n` is covered by its own check) a word
+ * bash expands first is refused too.
  */
-function checkSecretFileRead(what, args, stdinFrom) {
+function checkSecretFileRead(what, args, stdinFrom, refuseExpansion = false) {
     const words = args.map((a) => (a.startsWith('-') && a.includes('=') ? a.slice(a.indexOf('=') + 1) : a));
     if (stdinFrom !== undefined) words.push(stdinFrom);
     for (const word of words) {
         spend();
         const forms = braceForms(word);
         if (forms === null) return block(`Blocked: \`${what} ${word}\` has more brace forms than this hook reads.`);
+        // Bash expands `$VAR`, `$(...)` and backticks before the program reads the
+        // file, and a glob such as `.e*`, `.en?` or `tls/*` may match a secret
+        // file; the literal word names none. Only a glob ending in a literal
+        // `.sh` or `.bash` (not a dotfile) is left, as `tests/*.sh`.
+        const expands = refuseExpansion && (/[$`]/.test(word) || forms.some((f) => unsafeGlob(f)));
+        if (expands) {
+            return block(
+                `Blocked: \`${what}\` reading \`${word}\`, a word bash expands before ${what} reads it ($VAR, $(...), backticks, ` +
+                    `or a glob not ending in a literal .sh or .bash); it may name a file that can hold secrets, and ${what} ` +
+                    'prints lines of the files it reads. Name each file.'
+            );
+        }
         if (forms.some(namesSecretFile)) {
             return block(
                 `Blocked: \`${what}\` reading \`${word}\`, a file that can hold secrets (.env, .env.*, .netrc, keys); ` +
@@ -2417,7 +2438,7 @@ function checkSegment(words, state) {
         return args.some(isProtected) ? blockProtected(`Sourcing ${args.find(isProtected)}`) : null;
     }
     if (cmd === 'find') return checkFindExec(args, here);
-    if (cmd === 'shellcheck') return checkSecretFileRead(cmd, args, stdinFrom);
+    if (cmd === 'shellcheck') return checkSecretFileRead(cmd, args, stdinFrom, true);
     if (SHELLS.has(cmd)) {
         // `bash -n` is pre-approved in .claude/settings.json because -n parses a
         // script without running it, but a later `+n` or `+o noexec` turns -n off
