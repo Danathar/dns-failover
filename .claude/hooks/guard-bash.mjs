@@ -668,14 +668,19 @@ function unsafeGlob(path) {
  * files it reads: shellcheck quotes each line it flags (`TOKEN=value` in a
  * `.env`), and `bash -n` prints the line it cannot parse. The secret-file
  * rule `git diff` follows holds for them too: no word may name a secret file,
- * as an operand or an option's `=VALUE`, nor may stdin (`< .env`). With
- * `refuseExpansion` (shellcheck; `bash -n` is covered by its own check) a word
- * bash expands first is refused too.
+ * as an operand or an option's `=VALUE`, nor may stdin (`< .env`). A word
+ * bash expands first is refused too: always for the `<` stdin word (bash
+ * expands `< .e*` and `< $F` before the program reads it, and the `-n` check
+ * of the shell branch scans only the arguments), and with `refuseExpansion`
+ * (shellcheck) for every argument.
  */
 function checkSecretFileRead(what, args, stdinFrom, refuseExpansion = false) {
-    const words = args.map((a) => (a.startsWith('-') && a.includes('=') ? a.slice(a.indexOf('=') + 1) : a));
-    if (stdinFrom !== undefined) words.push(stdinFrom);
-    for (const word of words) {
+    const words = args.map((a) => [
+        a.startsWith('-') && a.includes('=') ? a.slice(a.indexOf('=') + 1) : a,
+        refuseExpansion,
+    ]);
+    if (stdinFrom !== undefined) words.push([stdinFrom, true]);
+    for (const [word, refuse] of words) {
         spend();
         const forms = braceForms(word);
         if (forms === null) return block(`Blocked: \`${what} ${word}\` has more brace forms than this hook reads.`);
@@ -683,7 +688,7 @@ function checkSecretFileRead(what, args, stdinFrom, refuseExpansion = false) {
         // file, and a glob such as `.e*`, `.en?` or `tls/*` may match a secret
         // file; the literal word names none. Only a glob ending in a literal
         // `.sh` or `.bash` (not a dotfile) is left, as `tests/*.sh`.
-        const expands = refuseExpansion && (/[$`]/.test(word) || forms.some((f) => unsafeGlob(f)));
+        const expands = refuse && (/[$`]/.test(word) || forms.some((f) => unsafeGlob(f)));
         if (expands) {
             return block(
                 `Blocked: \`${what}\` reading \`${word}\`, a word bash expands before ${what} reads it ($VAR, $(...), backticks, ` +
@@ -2497,6 +2502,7 @@ function checkSegment(words, state) {
         if (scripts.length && leadingCIndex(args) !== -1) return null;
         // Without -c the shell reads its script from an operand or stdin, and
         // prints the lines it cannot parse, under `bash -n` with no prompt.
+        // The stdin word is refused when bash expands it (`bash -n < .e*`).
         const secret = checkSecretFileRead(cmd, args, stdinFrom);
         if (secret) return secret;
         // `bash -n file` only parses the file; any other shell invocation runs it.

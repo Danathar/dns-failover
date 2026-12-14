@@ -2335,6 +2335,17 @@ const checkerSecretBlocked = [
     ['bash -n -- .env -c x', SECRET],
     ['sh -n .env -c x', SECRET],
     ['bash -n .netrc -c :', SECRET],
+    // after `--` a -c is the script file name and .env a positional parameter: not skipped
+    ['bash -n -- -c x .env', SECRET],
+    // bash expands a `<` word before the shell reads its script from it
+    ['bash -n < .e*', 'expands before bash reads it'],
+    ['bash -n < $F', 'expands before bash reads it'],
+    ['bash -n < "$F"', 'expands before bash reads it'],
+    ['sh -n < ~/.ssh/id_*', 'expands before sh reads it'],
+    // a glob is safe only when it ends in a literal .sh or .bash
+    ['shellcheck tests/*.sh*', 'expands before shellcheck reads it'],
+    // one unsafe brace form is enough
+    ['shellcheck {a.sh,.e*}', 'expands before shellcheck reads it'],
     ['bash --rcfile x -c \'systemctl stop dnsmasq\'', '`systemctl stop`'],
     ['bash --init-file x -c \'git push --force origin main\'', '`git push --force`'],
     ['sh -n x -c \'systemctl stop dnsmasq\'', '`systemctl stop`'],
@@ -2356,6 +2367,14 @@ const checkerSecretAllowed = [
     'bash -n .envrc',
     // under -c the next word is $0, not a file the shell reads
     "bash -c 'echo hi' .env",
+    // options before -c (also those taking a value) still leave -c leading
+    'bash -x -c true .env',
+    'bash -o posix -c true .env',
+    'bash -O extglob -c true .env',
+    'bash --rcfile /dev/null -c true .env',
+    'bash --init-file /dev/null -c true .env',
+    // only an option's =VALUE is split off; this is a file named x=.env
+    'shellcheck x=.env',
 ];
 
 for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed]) {
