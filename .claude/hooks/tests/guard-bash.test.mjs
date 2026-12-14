@@ -2331,6 +2331,10 @@ const checkerSecretBlocked = [
     ['/usr/bin/shellcheck .env', SECRET],
     ['timeout 5 shellcheck .env', SECRET],
     ['git status; bash -n .netrc', SECRET],
+    ['bash -n .env -c x', SECRET],
+    ['bash -n -- .env -c x', SECRET],
+    ['sh -n .env -c x', SECRET],
+    ['bash -n .netrc -c :', SECRET],
     [`shellcheck x{${'{a,b}'.repeat(12)}`, 'more brace forms'],
     [`bash -s < x{${'{a,b}'.repeat(12)}`, 'more brace forms'],
 ];

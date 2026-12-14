@@ -701,6 +701,22 @@ function checkSecretFileRead(what, args, stdinFrom, refuseExpansion = false) {
     return null;
 }
 
+/**
+ * Index of the shell's `-c` option, or -1. A shell stops reading options at its
+ * first operand or `--`; a later `-c` is only a positional parameter, and the
+ * operand is the script file (`bash -n .env -c x` parses .env, #266). `-o`/`-O`
+ * (also `+o`, `+O`, or ending a cluster) take the next word as their value.
+ */
+function leadingCIndex(args) {
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a === '--' || !/^[-+]/.test(a) || a.length === 1) return -1;
+        if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(a)) return i;
+        if (/[oO]$/.test(a) && !a.startsWith('--')) i++;
+    }
+    return -1;
+}
+
 /** The folder git runs in after its `-C` options, or null when this hook cannot tell. */
 function gitDirectory(chdirs, state) {
     // With ln, mv or cp on this line a `-C` folder may have become a link out of the checkout (#246).
@@ -2462,7 +2478,7 @@ function checkSegment(words, state) {
         let scripts;
         if (cmd === 'fish') scripts = fishScripts(args);
         else {
-            const c = args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
+            const c = leadingCIndex(args);
             const script = c === -1 ? undefined : args.slice(c + 1).find((a) => !a.startsWith('-'));
             scripts = script === undefined ? [] : [script];
         }
