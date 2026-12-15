@@ -33,9 +33,18 @@ class MonitorTests(unittest.TestCase):
     def tick(self, now, primary=False, backup=True):
         monitor.tick(self.config, self.state, primary, backup, now, self.api, lambda _: None)
 
-    def fail(self):
+    def fail_three_checks(self):
         for now in (0, 20, 40):
             self.tick(now)
+
+    def test_helpers_do_not_override_testcase_methods(self):
+        # assertIn, assertIs and others report through TestCase.fail(msg); a
+        # helper with that name turns every such failure into a TypeError.
+        clashes = [name for name in vars(MonitorTests)
+                   if not name.startswith(('test_', '__')) and name not in ('setUp',)
+                   and hasattr(unittest.TestCase, name)]
+        if clashes:  # Raised directly: assertEqual itself reports through fail().
+            raise self.failureException(f'helpers override TestCase methods: {clashes}')
 
     def test_sustained_failure_preserves_all_other_dns_settings(self):
         before = self.api.get()
@@ -59,14 +68,14 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.api.writes, [])
 
     def test_default_does_not_restore(self):
-        self.fail()
+        self.fail_three_checks()
         for now in range(60, 500, 20):
             self.tick(now, primary=True)
         self.assertEqual(len(self.api.writes), 1)
 
     def test_opt_in_restore_requires_five_minutes(self):
         self.config['auto_restore'] = True
-        self.fail()
+        self.fail_three_checks()
         for now in range(60, 360, 20):
             self.tick(now, primary=True)
         self.assertEqual(len(self.api.writes), 1)
@@ -77,7 +86,7 @@ class MonitorTests(unittest.TestCase):
     def test_manual_off_never_auto_enabled(self):
         self.config['auto_restore'] = True
         self.api = FakeAPI(enabled=False)
-        self.fail()
+        self.fail_three_checks()
         for now in range(60, 500, 20):
             self.tick(now, primary=True)
         self.assertEqual(self.api.writes, [])
@@ -164,7 +173,7 @@ class MonitorTests(unittest.TestCase):
         self.assertIs(self.api.value['preferences']['overrideLocalDNS'], True)
 
     def test_disabled_auto_restore_discards_old_ownership(self):
-        self.fail()
+        self.fail_three_checks()
         self.api.value['preferences']['overrideLocalDNS'] = True
         for now in range(60, 400, 20):
             self.tick(now, primary=True)
@@ -191,7 +200,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_changed_configuration_cancels_recovery(self):
         self.config['auto_restore'] = True
-        self.fail()
+        self.fail_three_checks()
         self.api.value['searchPaths'] = ['example.net']
         for now in range(60, 380, 20):
             self.tick(now, primary=True)
