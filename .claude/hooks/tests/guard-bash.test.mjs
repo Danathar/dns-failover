@@ -2337,6 +2337,11 @@ const checkerSecretBlocked = [
     ['bash -n .netrc -c :', SECRET],
     // after `--` a -c is the script file name and .env a positional parameter: not skipped
     ['bash -n -- -c x .env', SECRET],
+    // a dash inside an operand does not make it an option: the operand is the script file
+    ['bash -n tls-dir/.env -c true', SECRET],
+    ['bash -n x+y/.netrc -c true', SECRET],
+    // a long option ending in c is not -c: .env is still the script file bash parses and prints
+    ['bash --norc -n .env -c true', SECRET],
     // bash expands a `<` word before the shell reads its script from it
     ['bash -n < .e*', 'expands before bash reads it'],
     ['bash -n < $F', 'expands before bash reads it'],
@@ -2371,6 +2376,11 @@ const checkerSecretAllowed = [
     'bash -x -c true .env',
     'bash -o posix -c true .env',
     'bash -O extglob -c true .env',
+    // -c inside a cluster, with letters after it, still leads: .env is $0
+    'bash -nce true .env',
+    'bash -nc true .env',
+    // a shell without -n is not pre-approved: its operands are not refused for expanding
+    'sh tests/e2e/run.s?',
     'bash --rcfile /dev/null -c true .env',
     'bash --init-file /dev/null -c true .env',
     // only an option's =VALUE is split off; this is a file named x=.env
@@ -2398,6 +2408,20 @@ for (const [command, fragment] of [...blocked, ...hostBlocked, ...wrapperBlocked
         assert.match(r.stderr, /Danathar\/dns-failover/);
     });
 }
+
+test('a secret-file refusal of a checker says why and what to do instead', () => {
+    // The table rows match only the opening of each reason; the advice is what tells the agent how to go on.
+    for (const [command, advice] of [
+        ['shellcheck .env', 'shellcheck prints lines of the files it reads. Leave that file out.'],
+        ['bash -n .netrc', 'bash prints lines of the files it reads. Leave that file out.'],
+        ['shellcheck $F', 'shellcheck prints lines of the files it reads. Name each file.'],
+        ['bash -n < .e*', 'bash prints lines of the files it reads. Name each file.'],
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, command);
+        assert.ok(r.stderr.includes(advice), `${command}: ${r.stderr}`);
+    }
+});
 
 test('ignores non-Bash tools', () => {
     assert.equal(run('gh pr create', 'Edit').status, 0);
