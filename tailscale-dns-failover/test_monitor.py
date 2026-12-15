@@ -33,7 +33,7 @@ class MonitorTests(unittest.TestCase):
     def tick(self, now, primary=False, backup=True):
         monitor.tick(self.config, self.state, primary, backup, now, self.api, lambda _: None)
 
-    def fail(self):
+    def fail_three_checks(self):
         for now in (0, 20, 40):
             self.tick(now)
 
@@ -59,14 +59,14 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.api.writes, [])
 
     def test_default_does_not_restore(self):
-        self.fail()
+        self.fail_three_checks()
         for now in range(60, 500, 20):
             self.tick(now, primary=True)
         self.assertEqual(len(self.api.writes), 1)
 
     def test_opt_in_restore_requires_five_minutes(self):
         self.config['auto_restore'] = True
-        self.fail()
+        self.fail_three_checks()
         for now in range(60, 360, 20):
             self.tick(now, primary=True)
         self.assertEqual(len(self.api.writes), 1)
@@ -77,7 +77,7 @@ class MonitorTests(unittest.TestCase):
     def test_manual_off_never_auto_enabled(self):
         self.config['auto_restore'] = True
         self.api = FakeAPI(enabled=False)
-        self.fail()
+        self.fail_three_checks()
         for now in range(60, 500, 20):
             self.tick(now, primary=True)
         self.assertEqual(self.api.writes, [])
@@ -164,7 +164,7 @@ class MonitorTests(unittest.TestCase):
         self.assertIs(self.api.value['preferences']['overrideLocalDNS'], True)
 
     def test_disabled_auto_restore_discards_old_ownership(self):
-        self.fail()
+        self.fail_three_checks()
         self.api.value['preferences']['overrideLocalDNS'] = True
         for now in range(60, 400, 20):
             self.tick(now, primary=True)
@@ -191,7 +191,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_changed_configuration_cancels_recovery(self):
         self.config['auto_restore'] = True
-        self.fail()
+        self.fail_three_checks()
         self.api.value['searchPaths'] = ['example.net']
         for now in range(60, 380, 20):
             self.tick(now, primary=True)
@@ -261,6 +261,17 @@ class MonitorTests(unittest.TestCase):
         desired_wire['preferences'].pop('overrideLocalDNS')
         with patch.object(client, 'request', side_effect=[current, None, desired_wire]):
             monitor.update(client, current, False)
+
+    def test_helpers_do_not_shadow_testcase_attributes(self):
+        # A helper named like a TestCase method (for example fail) breaks the
+        # standard assertions, which call it, and hides the real message.
+        hooks = {'setUp', 'tearDown'}
+        shadowed = sorted(
+            name
+            for name, value in vars(MonitorTests).items()
+            if callable(value) and name not in hooks and hasattr(unittest.TestCase, name)
+        )
+        self.assertEqual(shadowed, [])
 
 
 if __name__ == '__main__':
