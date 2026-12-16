@@ -2465,6 +2465,14 @@ const redirectBlocked = [
     ['if true; then git log --stdin; fi <.env', AFTER_GROUP],
     ['coproc { git log --stdin; } <.env', AFTER_GROUP],
     ['{ x=$(git log --stdin); } <.env', AFTER_GROUP],
+    ['until false; do git log --stdin; done <.env', AFTER_GROUP],
+    ['select x in a; do git log --stdin; done <.env', AFTER_GROUP],
+    // a group opened right after a reserved word still stands where a command does
+    ['! { git log --stdin; } <.env', AFTER_GROUP],
+    ['if true; then { git log --stdin; } <.env; fi', AFTER_GROUP],
+    ['if false; then :; else { git log --stdin; } <.env; fi', AFTER_GROUP],
+    ['if false; then :; elif { git log --stdin; } <.env; then :; fi', AFTER_GROUP],
+    ['for i in 1; do { git log --stdin; } <.env; done', AFTER_GROUP],
     ['exec <.env; git log --stdin', EXEC_OPENS],
     ['exec 0<.env; git log --stdin', EXEC_OPENS],
     ['{ exec <.env; git log --stdin; }', EXEC_OPENS],
@@ -2517,6 +2525,10 @@ const redirectBlocked = [
     ['function g() { git log --stdin; }; g <&3', FUNCTION_CALL],
     ['f() { git diff HEAD; }; f >notes.txt', FUNCTION_CALL],
     ['f() { git log --stdin; }\nf <.env', FUNCTION_CALL],
+    // git run only in a substitution, or behind coproc, still makes the line one that runs git
+    ['f() { echo "$(git log --stdin)"; }; f <.env', FUNCTION_CALL],
+    ['coproc git log -1; f() { cat; }; f <.env', FUNCTION_CALL],
+    ['coproc NAME { git log -1; }; f() { cat; }; f <.env', FUNCTION_CALL],
     // the call read again from an eval string or a trap action, or wrapped in a group, keeps the redirection
     ["f() { git log --stdin; }; eval 'f <.env'", FUNCTION_CALL],
     ["f() { git diff HEAD; }; trap 'f >notes.txt' EXIT", FUNCTION_CALL],
