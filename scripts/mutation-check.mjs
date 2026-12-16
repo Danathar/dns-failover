@@ -14,9 +14,11 @@
 //      scripts/tests/<name>.test.mjs. .claude/hooks/tests/shell-reader.test.mjs
 //      is never in a command: it pins the reader's hash, so it fails for every
 //      mutant and would count each one as killed. A group with many changed
-//      lines is split into several runs of whole ranges (chunkRanges). The
-//      hook command preloads stop-at-first-failure.mjs, so a hook test file
-//      stops at the first test that catches a mutant (#256).
+//      lines is split into several runs of whole ranges (chunkRanges); a
+//      range longer than one run is first cut between top-level items
+//      (splitRange). The hook command preloads stop-at-first-failure.mjs,
+//      so a hook test file stops at the first test that catches a mutant
+//      (#256).
 //   3. A full guard test run takes about 30 s per mutant, so a large hook
 //      change can outlast the CI job. After --budget-minutes (default 40) the
 //      check stops Stryker, and the lines it did not reach are listed as not
@@ -149,7 +151,8 @@ export function testCommand(tests) {
  * before it finished and reported. A range is never split: Stryker only
  * mutates code that lies wholly inside one range, so cutting a range in two
  * would drop every mutant of a statement that crosses the cut. A range longer
- * than `maxLines` is a run of its own.
+ * than `maxLines` is a run of its own; splitRange cuts such a range first,
+ * where that is safe.
  * @param {{file: string, start: number, end: number}[]} ranges in order
  * @returns {string[][]} `file:start-end` lists, one per run
  */
@@ -169,15 +172,56 @@ export function chunkRanges(ranges, maxLines = CHUNK_LINES) {
 }
 
 /**
+ * Cut one long range into pieces of about `maxLines` lines, so that a time
+ * budget which runs out costs one piece, not the whole range: a run the budget
+ * stops loses every verdict it had reached. A cut goes before a line where a
+ * new top-level item starts (a declaration, or the comment above it, at the
+ * left margin) and only when the last non-blank line before it is also at the
+ * left margin and is not a comment: the item above has ended, so no statement,
+ * and no Stryker mutant, crosses the cut. Neighbouring pieces are joined back
+ * up to `maxLines`; a piece with no such line inside stays whole.
+ * @param {string[]|null} lines the file's lines (line n is lines[n - 1]), or null when unknown
+ * @param {{start: number, end: number}} range 1-based, inclusive
+ * @returns {{start: number, end: number}[]} in order, together exactly `range`
+ */
+export function splitRange(lines, range, maxLines = CHUNK_LINES) {
+    const { start, end } = range;
+    if (!lines || end > lines.length || end - start + 1 <= maxLines) return [{ start, end }];
+    const cuts = [];
+    let prev = null;
+    for (let n = start; n <= end; n++) {
+        const text = lines[n - 1];
+        if (!text.trim()) continue;
+        // A line starts a top-level item when it is at the margin and is not
+        // a closing line, a continuation, or `else`/`catch`/`finally`.
+        const starts = /^[A-Za-z_$@#/]/.test(text) && !/^(else|catch|finally)\b/.test(text);
+        if (starts && prev !== null && !/^\s|^\/[/*]/.test(prev)) cuts.push(n);
+        prev = text;
+    }
+    const pieces = [];
+    let from = start;
+    for (const cut of [...cuts, end + 1]) {
+        const last = pieces.at(-1);
+        if (last && cut - last.start <= maxLines) last.end = cut - 1;
+        else pieces.push({ start: from, end: cut - 1 });
+        from = cut;
+    }
+    return pieces;
+}
+
+/**
  * The Stryker runs for a set of changed lines, one or more per test command
  * (see chunkRanges), and the changed scripts that have no test file to run.
  * When a test command needs more than one run they are named <group>-1,
  * <group>-2, ...
  * @param {Map<string, {start: number, end: number}[]>} changed from parseDiff
  * @param {string[]} testFiles see groupFor
+ * @param {number} maxLines see chunkRanges
+ * @param {(file: string) => string[]|null} readLines a changed file's lines at HEAD, or null; a
+ *   range longer than `maxLines` is cut with splitRange when they are known
  * @returns {{runs: {name: string, command: string, mutate: string[]}[], untested: string[]}}
  */
-export function planRuns(changed, testFiles, maxLines = CHUNK_LINES) {
+export function planRuns(changed, testFiles, maxLines = CHUNK_LINES, readLines = () => null) {
     const groups = new Map();
     const untested = [];
     for (const file of [...changed.keys()].sort()) {
@@ -189,7 +233,10 @@ export function planRuns(changed, testFiles, maxLines = CHUNK_LINES) {
             continue;
         }
         const g = groups.get(group.name) ?? { command: testCommand(group.tests), ranges: [] };
-        for (const r of ranges) g.ranges.push({ file, ...r });
+        const lines = readLines(file);
+        for (const r of ranges) {
+            for (const piece of splitRange(lines, r, maxLines)) g.ranges.push({ file, ...piece });
+        }
         groups.set(group.name, g);
     }
     const runs = [];
@@ -410,6 +457,21 @@ function changedLines(root, base) {
     }
 }
 
+/** The lines of a file as the branch has it (the diff's new side), or null when unreadable. */
+function headLines(root, file) {
+    try {
+        const text = execFileSync('git', ['show', `HEAD:${file}`], {
+            cwd: root,
+            encoding: 'utf8',
+            maxBuffer: 256 * 1024 * 1024,
+            stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        return text.split(/\r?\n/);
+    } catch {
+        return null;
+    }
+}
+
 function listTests(root) {
     // scripts/tests always exists: it holds this script's own tests.
     const dir = resolve(root, 'scripts/tests');
@@ -491,7 +553,7 @@ async function main(argv) {
     if (opts.reports.length) {
         for (const p of opts.reports) reports.push(readJson(resolve(opts.root, p), 'Stryker report'));
     } else {
-        const plan = planRuns(changedLines(opts.root, opts.base), listTests(opts.root));
+        const plan = planRuns(changedLines(opts.root, opts.base), listTests(opts.root), CHUNK_LINES, (f) => headLines(opts.root, f));
         untested = plan.untested;
         if (opts.dryRun) {
             console.log(JSON.stringify(plan, null, 2));

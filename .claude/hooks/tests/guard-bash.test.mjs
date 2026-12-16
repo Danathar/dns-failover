@@ -2326,6 +2326,18 @@ const checkerSecretBlocked = [
     ['shellcheck --rcfile=.e* install-dns-failover.sh', 'expands before shellcheck reads it'],
     ['shellcheck $(git ls-files "*.sh") monitor.py', 'expands before shellcheck reads it'],
     ['bash -n < ~/.ssh/id_ed25519', SECRET],
+    // a key in a subfolder of .ssh/, under any name, and the folder itself (#277)
+    ['shellcheck ~/.ssh/keys/github_deploy', SECRET],
+    ['bash -n .ssh/work/deploy_key', SECRET],
+    ['sh -n /home/u/.ssh/a/b/deploy', SECRET],
+    ['shellcheck - < ~/.ssh/keys/github_deploy', SECRET],
+    ['git diff -- README.md ~/.ssh/keys/deploy', SECRET],
+    ['git diff -- README.md .ssh/keys/deploy', SECRET],
+    ['git diff -- README.md .ssh', SECRET],
+    ['shellcheck ~/.ssh', SECRET],
+    ['bash -n .ssh/', SECRET],
+    // a FIDO key outside .ssh/ is refused by its name
+    ['shellcheck backup/id_ed25519_sk', SECRET],
     ['bash -s < .env', SECRET],
     ['bash .env', SECRET],
     ['/usr/bin/shellcheck .env', SECRET],
@@ -2387,6 +2399,11 @@ const checkerSecretAllowed = [
     // names that only look like secret files
     'shellcheck environment.sh key.sh id_rsa.pub.sh .envrc',
     'bash -n .envrc',
+    // a public key in a subfolder of .ssh/, and folders that only end in .ssh (#277)
+    'shellcheck ~/.ssh/keys/deploy.pub',
+    'bash -n .ssh/work/deploy_key.pub',
+    'shellcheck tests/fake.ssh/setup.sh',
+    'bash -n tests/.sshd/run.sh',
     // under -c the next word is $0, not a file the shell reads
     "bash -c 'echo hi' .env",
     // options before -c (also those taking a value) still leave -c leading
