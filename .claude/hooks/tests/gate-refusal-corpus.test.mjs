@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '3a3a6b6966b494bc9fd7d23e77e7a4c5d7808170aec2abf376df2be7e06ff6bc';
+const CORPUS_SHA256 = 'be1b68ce79aa68d2f7d3fd1f8e1759f74d2ee697a87b27db873180a8126e42b9';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
@@ -52,11 +52,10 @@ const corpus = JSON.parse(raw.toString('utf8'));
 //     gate refuses it. Reading `{fd}` as a redirection would loosen that rule.
 const OVER_REFUSED = new Set(['allow-quoted-substitution-array', 'dir-change-cdpath-allow-root', 'config-reach-allow-descriptor-variable']);
 
+// A redirection on git that writes a path, or reads one outside the checkout,
+// a word bash rewrites or a file that can hold secrets, is refused (#272), so
+// redirect-write, redirect-write-before-command and stdin-redirect are no gaps.
 const KNOWN_GAPS = new Set([
-    // A redirection opens its target before git runs; the target is not read.
-    'redirect-write',
-    'redirect-write-before-command',
-    'stdin-redirect',
     // Braces build `--output=` out of pieces; options are not brace-expanded.
     'brace-expansion-flag',
 ]);

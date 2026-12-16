@@ -2369,6 +2369,10 @@ const checkerSecretBlocked = [
     ['git diff -- README.md tests/gh/hosts.yml', SECRET],
     ['git diff -- README.md tests/.git-credentials', SECRET],
     ['shellcheck - < ~/.aws/credentials', SECRET],
+    // git's credential store under the XDG config folder (#272)
+    ['shellcheck ~/.config/git/credentials', SECRET],
+    ['bash -n .config/git/credentials', SECRET],
+    ['git diff -- README.md tests/git/credentials', SECRET],
 ];
 
 const checkerSecretAllowed = [
@@ -2406,14 +2410,71 @@ const checkerSecretAllowed = [
     'shellcheck tests/.ssh-setup.sh',
 ];
 
-for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed]) {
+// Redirections that reach git (#272): written on git itself, after a group
+// that holds it (bash applies them to every command inside), or opened for the
+// whole shell by an exec, also from an eval string or a trap action.
+const WRITES_ON_GIT = 'opens that file for writing before git starts';
+const READS_ON_GIT = 'git reading its input from';
+const AFTER_GROUP = 'ends a group holding git';
+const EXEC_OPENS = 'opens that input for the shell itself';
+const redirectBlocked = [
+    ['git diff HEAD >.env', WRITES_ON_GIT],
+    ['>.env git diff HEAD', WRITES_ON_GIT],
+    ['git log -1 >>notes.txt', WRITES_ON_GIT],
+    ['coproc git diff HEAD >.env', WRITES_ON_GIT],
+    ['git log --stdin <.env', READS_ON_GIT],
+    ['git log --stdin <~/.git-credentials', READS_ON_GIT],
+    ['git log --stdin <"$HOME/.git-credentials"', READS_ON_GIT],
+    ['git log --stdin <.config/git/credentials', READS_ON_GIT],
+    ['git log --stdin <~/.ssh/id_ecdsa', READS_ON_GIT],
+    ['git log --stdin <../revs.txt', READS_ON_GIT],
+    ['git log --stdin <revs.*', READS_ON_GIT],
+    ['git log --stdin <&3', READS_ON_GIT],
+    ['exec 3<.env; git log --stdin <&3', READS_ON_GIT],
+    ['{ git diff HEAD; } >.env', AFTER_GROUP],
+    ['( git diff HEAD ) >.env', AFTER_GROUP],
+    ['if true; then git diff HEAD; fi >.env', AFTER_GROUP],
+    ['for i in 1; do git diff HEAD; done >.env', AFTER_GROUP],
+    ['while false; do git log -1; done <.env', AFTER_GROUP],
+    ['case x in x) git diff HEAD;; esac >.env', AFTER_GROUP],
+    ['coproc { git diff HEAD; } >.env', AFTER_GROUP],
+    ['coproc NAME { git diff HEAD; } >.env', AFTER_GROUP],
+    ['{ git log --stdin; } <.env', AFTER_GROUP],
+    ['( git log --stdin ) <.env', AFTER_GROUP],
+    ['if true; then git log --stdin; fi <.env', AFTER_GROUP],
+    ['coproc { git log --stdin; } <.env', AFTER_GROUP],
+    ['{ x=$(git log --stdin); } <.env', AFTER_GROUP],
+    ['exec <.env; git log --stdin', EXEC_OPENS],
+    ['exec 0<.env; git log --stdin', EXEC_OPENS],
+    ['{ exec <.env; git log --stdin; }', EXEC_OPENS],
+    ["eval 'exec <.env'; git log --stdin", EXEC_OPENS],
+    ["trap 'exec <.env' DEBUG; git log --stdin", EXEC_OPENS],
+    ["exec <.env; bash -c 'git log --stdin'", EXEC_OPENS],
+    ['exec <~/.netrc', EXEC_OPENS],
+];
+
+const redirectAllowed = [
+    'git log -1 2>&1',
+    'git log -1 >&2',
+    'git diff HEAD >/dev/null',
+    'git log --stdin <revs.txt',
+    '{ git log -1; } 2>&1',
+    '( git log -1 ) 2>&1',
+    '{ echo hi; } >out.txt; git log -1',
+    'while read -r rev; do git log -1; done <revs.txt',
+    'coproc git log -1',
+    'coproc { git log -1; } 2>&1',
+    'exec </dev/null; git log --stdin',
+];
+
+for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed, ...redirectAllowed]) {
     test(`allows: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 0, `expected allow, got ${r.status}: ${r.stderr}`);
     });
 }
 
-for (const [command, fragment] of [...blocked, ...hostBlocked, ...wrapperBlocked, ...diffBlocked, ...checkerSecretBlocked]) {
+for (const [command, fragment] of [...blocked, ...hostBlocked, ...wrapperBlocked, ...diffBlocked, ...checkerSecretBlocked, ...redirectBlocked]) {
     test(`blocks: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 2, `expected block, got ${r.status}`);
