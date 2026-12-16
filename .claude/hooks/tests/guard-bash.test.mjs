@@ -2408,6 +2408,8 @@ const checkerSecretAllowed = [
     'shellcheck id_ed25519_sk.sh gh-hosts.yml.sh credentials.sh config.json.sh',
     'bash -n tests/hosts.yml tests/auth.json tests/credentials',
     'shellcheck tests/.ssh-setup.sh',
+    // a login file's path only at the start of the name, not its end
+    'shellcheck tests/gh/hosts.yml.sh tests/.aws/credentials.sh',
 ];
 
 // Redirections that reach git (#272): written on git itself, after a group
@@ -2451,6 +2453,21 @@ const redirectBlocked = [
     ["trap 'exec <.env' DEBUG; git log --stdin", EXEC_OPENS],
     ["exec <.env; bash -c 'git log --stdin'", EXEC_OPENS],
     ['exec <~/.netrc', EXEC_OPENS],
+    // a written name that only holds digits somewhere is still a file
+    ['git log -1 >out2', WRITES_ON_GIT],
+    ['git log -1 >2026-log.txt', WRITES_ON_GIT],
+    // descriptors other than 0, also spelled with leading zeros or more digits
+    ['git log --stdin <&03', READS_ON_GIT],
+    ['git log --stdin <&12', READS_ON_GIT],
+    // a path out of the checkout, or a word bash rewrites, even with digits in it
+    ['git log --stdin </tmp/revs2', READS_ON_GIT],
+    ['git log --stdin <1*', READS_ON_GIT],
+    ['git log --stdin <..', READS_ON_GIT],
+    // brace groups make several words (an ambiguous redirect), or too many to read
+    ['git log --stdin <revs.{txt,md}', READS_ON_GIT],
+    ['git log --stdin <r{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}', READS_ON_GIT],
+    // a word after the trap action that names a checked command is still read
+    ['trap : systemctl restart dnsmasq', '`trap` runs a command that is refused on its own'],
 ];
 
 const redirectAllowed = [
@@ -2465,6 +2482,19 @@ const redirectAllowed = [
     'coproc git log -1',
     'coproc { git log -1; } 2>&1',
     'exec </dev/null; git log --stdin',
+    // closing a descriptor, or duplicating one of any width, writes no file
+    'git log -1 >&-',
+    'git log -1 >&10',
+    // fd 0 is stdin itself, also spelled 00
+    'git log --stdin <&0',
+    'git log --stdin <&00',
+    // a plain name in the checkout, with digits or a folder in it
+    'git log --stdin <revs2',
+    'git log --stdin <2026-revs.txt',
+    'git log --stdin <tests/revs.txt',
+    // trap with no action prints or lists the traps
+    'trap -p; git log -1',
+    'trap',
 ];
 
 for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed, ...redirectAllowed]) {
@@ -2488,6 +2518,31 @@ for (const [command, fragment] of [...blocked, ...hostBlocked, ...wrapperBlocked
         assert.match(r.stderr, /Danathar\/dns-failover/);
     });
 }
+
+test('a redirection refusal on git says why and what to do instead (#272)', () => {
+    // The table rows match only the opening of each reason; the rest tells the agent how to go on.
+    for (const [command, parts] of [
+        [
+            'git diff HEAD >.env',
+            [
+                'truncated whatever git then prints (`git diff HEAD >.env` empties .env). ',
+                'Read the output on stdout, or pipe it (2>&1, >&2 and >/dev/null are not refused).',
+            ],
+        ],
+        [
+            'git log --stdin <.env',
+            [
+                'first, a descriptor opened on a file this hook cannot see, or a file that can hold secrets; ',
+                "git log --stdin prints each line it cannot read as a revision, so the file's lines reach the output. ",
+                'Redirect from a file inside the checkout, spelled out in full (</dev/null is not refused).',
+            ],
+        ],
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, command);
+        for (const part of parts) assert.ok(r.stderr.includes(part), `${command} should say "${part}": ${r.stderr}`);
+    }
+});
 
 test('a secret-file refusal of a checker says why and what to do instead', () => {
     // The table rows match only the opening of each reason; the advice is what tells the agent how to go on.
