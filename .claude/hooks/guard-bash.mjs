@@ -3011,8 +3011,25 @@ function multipleInputRefusal(command) {
     return null;
 }
 
-// A shell function definition: `NAME()`, `NAME ( )` or `function NAME`.
-const FUNCTION_DEFINITION = /([^\s;&|(){}<>'"`$=\\]+)\s*\(\s*\)|\bfunction\s+([^\s;&|(){}<>'"`$=\\]+)/g;
+// A shell function definition: `NAME()`, `NAME ( )` or `function NAME`. The name
+// is found by a linear scan: one regex with an unanchored name before `(`
+// backtracks quadratically on a long word (#249).
+const FUNCTION_NAME_CHAR = /[^\s;&|(){}<>'"`$=\\]/;
+const FUNCTION_KEYWORD = /\bfunction\s+([^\s;&|(){}<>'"`$=\\]+)/g;
+const EMPTY_PARENS = /\(\s*\)/g;
+
+function functionNames(command) {
+    const names = new Set();
+    for (const m of command.matchAll(FUNCTION_KEYWORD)) names.add(m[1]);
+    for (const m of command.matchAll(EMPTY_PARENS)) {
+        let end = m.index;
+        while (end > 0 && /\s/.test(command[end - 1])) end--;
+        let start = end;
+        while (start > 0 && FUNCTION_NAME_CHAR.test(command[start - 1])) start--;
+        if (start < end) names.add(command.slice(start, end));
+    }
+    return names;
+}
 
 /**
  * A redirection written on a call to a shell function defined on a line
@@ -3023,9 +3040,9 @@ const FUNCTION_DEFINITION = /([^\s;&|(){}<>'"`$=\\]+)\s*\(\s*\)|\bfunction\s+([^
  * redirection on that line is refused, which can only refuse more.
  */
 function functionCallRefusal(command, segments) {
-    const names = new Set();
-    for (const m of command.matchAll(FUNCTION_DEFINITION)) names.add(m[1] ?? m[2]);
-    if (names.size === 0 || !holdsGit(command)) return null;
+    if (!holdsGit(command)) return null;
+    const names = functionNames(command);
+    if (names.size === 0) return null;
     for (const seg of segments) {
         const name = commandWords(seg)[0];
         if (!names.has(name)) continue;
