@@ -27,6 +27,7 @@ import {
     originalText,
     parseDiff,
     planRuns,
+    splitRange,
     summarize,
     survivors,
     testCommand,
@@ -352,6 +353,95 @@ test('planRuns names the runs of a split group <group>-1, <group>-2, ... and kee
             mutate: ['scripts/check-policies.mjs:7-7'],
         },
     ]);
+});
+
+// Three top-level items of 6 lines each (a comment, a function, a blank line):
+// lines 1-6, 7-12 and 13-18.
+const FUNCTIONS = Array.from({ length: 3 }, (_, i) => [
+    `// item ${i}`,
+    `function f${i}() {`,
+    '    a();',
+    '    b();',
+    '}',
+    '',
+]).flat();
+
+test('splitRange cuts a long range between top-level items and joins pieces up to the limit', () => {
+    const all = { start: 1, end: 18 };
+    assert.deepEqual(splitRange(FUNCTIONS, all, 6), [
+        { start: 1, end: 6 },
+        { start: 7, end: 12 },
+        { start: 13, end: 18 },
+    ]);
+    assert.deepEqual(splitRange(FUNCTIONS, all, 12), [
+        { start: 1, end: 12 },
+        { start: 13, end: 18 },
+    ]);
+    // An item longer than the limit is a piece of its own.
+    assert.deepEqual(splitRange(FUNCTIONS, all, 5), [
+        { start: 1, end: 6 },
+        { start: 7, end: 12 },
+        { start: 13, end: 18 },
+    ]);
+    // A range inside the file is cut at the same places, and only inside itself.
+    assert.deepEqual(splitRange(FUNCTIONS, { start: 3, end: 14 }, 6), [
+        { start: 3, end: 6 },
+        { start: 7, end: 12 },
+        { start: 13, end: 14 },
+    ]);
+});
+
+test('splitRange leaves a range whole when it is short, unknown, or has no safe cut', () => {
+    assert.deepEqual(splitRange(FUNCTIONS, { start: 1, end: 18 }, 18), [{ start: 1, end: 18 }]);
+    assert.deepEqual(splitRange(FUNCTIONS, { start: 1, end: 18 }), [{ start: 1, end: 18 }]);
+    assert.deepEqual(splitRange(null, { start: 1, end: 18 }, 6), [{ start: 1, end: 18 }]);
+    assert.deepEqual(splitRange(FUNCTIONS, { start: 1, end: 19 }, 6), [{ start: 1, end: 19 }]);
+    const one = ['function f() {', ...Array(30).fill('    a();'), '}'];
+    assert.deepEqual(splitRange(one, { start: 1, end: 32 }, 6), [{ start: 1, end: 32 }]);
+});
+
+test('splitRange never cuts inside a block, after a comment, or before a closing or else line', () => {
+    const lines = [
+        'const a = call(', // 1
+        '    1,', // 2
+        ');', // 3
+        'const b = 2;', // 4
+        '// about c', // 5
+        '// more about c', // 6
+        'function c() {', // 7
+        '    return 1;', // 8
+        '}', // 9
+        'const d = {', // 10
+        '    x: 1,', // 11
+        '};', // 12
+        'const e = 5;', // 13
+    ];
+    assert.deepEqual(splitRange(lines, { start: 1, end: 13 }, 1), [
+        { start: 1, end: 3 },
+        { start: 4, end: 4 },
+        { start: 5, end: 9 },
+        { start: 10, end: 12 },
+        { start: 13, end: 13 },
+    ]);
+    const chain = ['if (x) {', '    a();', '}', 'else {', '    b();', '}', 'const z = 1;'];
+    assert.deepEqual(splitRange(chain, { start: 1, end: 7 }, 1), [
+        { start: 1, end: 6 },
+        { start: 7, end: 7 },
+    ]);
+});
+
+test('planRuns cuts a long range between items when it can read the file, and not otherwise', () => {
+    const changed = new Map([['scripts/check-policies.mjs', [{ start: 1, end: 18 }]]]);
+    const command = 'node --test scripts/tests/check-policies.test.mjs';
+    const read = (file) => (file === 'scripts/check-policies.mjs' ? FUNCTIONS : null);
+    assert.deepEqual(planRuns(changed, TESTS, 6, read).runs, [
+        { name: 'scripts-check-policies-1', command, mutate: ['scripts/check-policies.mjs:1-6'] },
+        { name: 'scripts-check-policies-2', command, mutate: ['scripts/check-policies.mjs:7-12'] },
+        { name: 'scripts-check-policies-3', command, mutate: ['scripts/check-policies.mjs:13-18'] },
+    ]);
+    const whole = [{ name: 'scripts-check-policies', command, mutate: ['scripts/check-policies.mjs:1-18'] }];
+    assert.deepEqual(planRuns(changed, TESTS, 6).runs, whole);
+    assert.deepEqual(planRuns(changed, TESTS, 6, () => null).runs, whole);
 });
 
 test('planRuns is empty when only tests and docs change', () => {
@@ -789,6 +879,30 @@ test('--dry-run prints the Stryker runs for the lines the branch changed', () =>
     }
 });
 
+test('--dry-run splits a long new hunk between top-level items, from the file as the branch has it', () => {
+    const dir = repo();
+    try {
+        // Five functions of 12 lines each: lines 1-60 of the file.
+        const body = Array.from({ length: 5 }, (_, i) => [
+            `function f${i}() {`,
+            ...Array.from({ length: 10 }, (_, j) => `    work(${j});`),
+            '}',
+        ])
+            .flat()
+            .join('\n');
+        commit(dir, { 'scripts/tool.mjs': `${body}\n` });
+        const r = run(['--base', 'main', '--dry-run'], dir);
+        assert.equal(r.status, 0, r.stderr);
+        const { runs } = JSON.parse(r.stdout);
+        assert.deepEqual(
+            runs.map((x) => [x.name, x.mutate]),
+            [1, 13, 25, 37, 49].map((s, i) => [`scripts-tool-${i + 1}`, [`scripts/tool.mjs:${s}-${s + 11}`]]),
+        );
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test('exits 0 without Stryker when no hook or script line changed', () => {
     const dir = repo();
     try {
@@ -958,7 +1072,8 @@ test('exits 2 when Stryker fails or writes an unreadable report', () => {
 // lines are more than CHUNK_LINES.
 function splitRepo() {
     const dir = repo();
-    commit(dir, { 'scripts/tool.mjs': `a();\nexport const t = 1;\n${'b();\n'.repeat(23)}` });
+    // Line 3-25 are indented, so splitRange finds no top-level item to cut them at: they stay one 23-line range.
+    commit(dir, { 'scripts/tool.mjs': `a();\nexport const t = 1;\n${'    b();\n'.repeat(23)}` });
     writeFileSync(join(dir, 'fake-stryker.mjs'), FAKE_STRYKER);
     return dir;
 }
