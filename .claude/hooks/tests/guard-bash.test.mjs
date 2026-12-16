@@ -2505,6 +2505,11 @@ const redirectBlocked = [
     ["f() { git diff HEAD; }; trap 'f >notes.txt' EXIT", FUNCTION_CALL],
     ['f() { git log --stdin; }; { f; } <.env', AFTER_GROUP],
     ['f() { git log --stdin; }; ( f ) <.env', AFTER_GROUP],
+    // a function defined inside an eval string or trap action is known to the line that calls it
+    ["eval 'f() { git log --stdin; }'; f <.env", FUNCTION_CALL],
+    ["eval 'f() { git log --stdin; }'; { f; } <.env", AFTER_GROUP],
+    // a group whose substitution calls such a function keeps the group's redirection refusal
+    ['f() { git log --stdin; }; { x=$(f); } <.env', AFTER_GROUP],
     ['f() { git diff HEAD; }; { echo hi; f; } >notes.txt', AFTER_GROUP],
     ['f() { git log --stdin; }; f <.env', '`<.env` is written on a call to `f`'],
     ['f() { git diff HEAD; }; f >notes.txt', '`>notes.txt` is written on a call to `f`'],

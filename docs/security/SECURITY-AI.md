@@ -137,7 +137,10 @@ Git commands that could run a program, or read or write a file:
   a group that holds git (`{ }`, `( )`, `if`, `for`, `while`, `case`, also
   behind `coproc` and `coproc NAME`), which bash applies to every command in
   it, and written on a call to a shell function defined on a line that runs
-  git (`f() { git log --stdin; }; f <.env`). An `exec` that opens such an
+  git (`f() { git log --stdin; }; f <.env`), also one an `eval` string or
+  `trap` action defines. Several input redirections on one command of a line
+  that runs git or an `exec`, when any of them is unsafe (`git log --stdin
+  <.env 3<revs.txt`), since bash applies every one. An `exec` that opens such an
   input for the whole shell (`exec <.env`, `exec 3<.env`), also inside an
   `eval` string or a `trap` action, since every
   later command inherits it. `2>&1`, `>&2`, `>/dev/null` and `</dev/null` are

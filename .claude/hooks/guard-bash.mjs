@@ -71,7 +71,12 @@
 //     that holds git (`{ }`, `( )`, `if`, `for`, `while`, `case`, also behind
 //     `coproc`), which bash applies to every command inside it; and an `exec`
 //     that opens such an input for the whole shell (`exec <.env; git log
-//     --stdin`), also from the text of an eval or a trap action (#272).
+//     --stdin`), also from the text of an eval or a trap action (#272);
+//     a redirection on a call to a shell function defined on a line that
+//     runs git (`f() { git log --stdin; }; f <.env`), whichever line of an
+//     eval or trap defines it; and several input redirections on one piece
+//     of a line that runs git or an exec, when any of them is unsafe
+//     (`git log --stdin <.env 3<revs.txt`).
 //   - `git log` and `git show` from a shell or wrapper that has left the
 //     checkout (cd, pushd, `env -C`, a session directory outside it), also
 //     inside a substitution, unless `git -C` brings git back inside: they
@@ -3235,7 +3240,9 @@ export function checkCommand(command, state = {}) {
     const startedInProject = cwdInProject(state);
     // Functions defined on a line that runs git, kept on the state so an eval
     // string or trap action of this line, which is read apart, still knows them (#272).
-    state.gitFunctions = new Set(state.gitFunctions);
+    // One set shared down the chain of child states, so a name an eval string or
+    // trap action defines reaches the line that holds it.
+    state.gitFunctions ??= new Set();
     if (holdsGit(command, state.gitFunctions)) for (const name of functionNames(command)) state.gitFunctions.add(name);
     // Kept on the state too, so read, printf -v or a loop giving one a value is refused.
     const integers = integerNames(segments);
@@ -3268,7 +3275,7 @@ export function checkCommand(command, state = {}) {
     const called = functionCallRefusal(command, segments, state.gitFunctions);
     if (called) return called;
     let substitutionsRunGit;
-    const runGit = () => (substitutionsRunGit ??= substitutions.some(holdsGit));
+    const runGit = () => (substitutionsRunGit ??= substitutions.some((t) => holdsGit(t, state.gitFunctions)));
     const grouped = keywordGroupRefusal(segments, runGit, state.gitFunctions) ?? subshellGroupRefusal(command, state.gitFunctions);
     if (grouped) return grouped;
     // A substitution may run after a cd on the same line (`cd /tmp; x=$(git
