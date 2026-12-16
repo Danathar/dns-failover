@@ -2481,6 +2481,23 @@ const redirectBlocked = [
     ['git log --stdin <.env 2>&1 3<&-', SEVERAL_INPUTS],
     ['{ git log --stdin; } <.env 2>&1 3<revs.txt', SEVERAL_INPUTS],
     ['exec <.env 2>&1 3</dev/null; git log --stdin', SEVERAL_INPUTS],
+    // an ordinary operand or write between the two inputs does not end the command
+    ['git log --stdin <.env >|/dev/null 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env 2>|/dev/null 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env HEAD@{1} 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env $(git rev-parse HEAD) 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env `git rev-parse HEAD | head -1` 3<revs.txt', SEVERAL_INPUTS],
+    // a wrapper inside the group still runs git there
+    ['{ env git diff HEAD; } >.env', AFTER_GROUP],
+    // the whole reason, not only its opening words
+    [
+        '{ git diff HEAD; } >.env',
+        'applies a redirection written there to every command inside the group, so the file is opened for writing and truncated before git runs',
+    ],
+    [
+        '( git log --stdin ) <.env',
+        'hands that input to every command inside the group, so git log --stdin prints its lines as it would with the redirection written on git itself',
+    ],
 ];
 
 const redirectAllowed = [
@@ -2510,6 +2527,10 @@ const redirectAllowed = [
     'trap',
     'git log --stdin <revs.txt 3<other.txt',
     'git log --stdin <revs.txt 3<&-',
+    // ordinary operands and writes beside two safe inputs
+    'git log --stdin <revs.txt HEAD@{1} $(git rev-parse HEAD) >|/dev/null 3<other.txt 2>&1',
+    // several inputs on a line that runs neither git nor exec are not this rule's business
+    'sort <revs.txt 3<&4',
 ];
 
 for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed, ...redirectAllowed]) {

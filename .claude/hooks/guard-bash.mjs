@@ -2922,6 +2922,14 @@ function execInputRefusal(seg) {
     );
 }
 
+// The characters around a `{` or `}` that make it a word of its own.
+const WORD_EDGE = /[\s;&|()<>]/;
+
+/** Whether the brace at `i` stands as a word of its own, as `{` and `}` must to open or close a group. */
+function standsAlone(text, i) {
+    return (i === 0 || WORD_EDGE.test(text[i - 1])) && (i + 1 === text.length || WORD_EDGE.test(text[i + 1]));
+}
+
 /**
  * Every input-redirection target written in each piece of a command line,
  * pieces being cut at the unquoted `; & | ( ) { }` and newlines. The shared
@@ -2930,6 +2938,10 @@ function execInputRefusal(seg) {
  * rules above as a read from revs.txt. Here quotes and backslashes are
  * stepped over, `<<` and `<<<` (heredocs, here-strings) are not input files,
  * and a `<(...)` process substitution counts as the unsafe target it is.
+ * Only what ends a command cuts a piece: a `$(...)` or backtick substitution
+ * (whose body checkCommand() reads on its own), the `|` of a `>|` write, and
+ * a brace inside a word (`HEAD@{1}`) are stepped over, so an ordinary operand
+ * or redirection between two inputs cannot hide one of them.
  */
 function inputTargetsByPiece(text) {
     const pieces = [[]];
@@ -2944,6 +2956,12 @@ function inputTargetsByPiece(text) {
         }
         if (ch === '\\') i++;
         else if (ch === "'" || ch === '"') quote = ch;
+        else if (ch === '$' && text[i + 1] === '(') i = closeParen(text, i + 2) - 1;
+        else if (ch === '`') {
+            const end = text.indexOf('`', i + 1);
+            i = end === -1 ? text.length : end;
+        } else if (ch === '>' && text[i + 1] === '|') i++;
+        else if ((ch === '{' || ch === '}') && !standsAlone(text, i)) continue;
         else if (/[;&|(){}\n]/.test(ch) && !(ch === '&' && (text[i - 1] === '<' || text[i - 1] === '>' || text[i + 1] === '>'))) pieces.push([]);
         else if (ch === '<' && text[i + 1] === '<') {
             while (text[i + 1] === '<') i++;
