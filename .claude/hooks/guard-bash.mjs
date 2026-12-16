@@ -2922,6 +2922,82 @@ function execInputRefusal(seg) {
     );
 }
 
+/**
+ * Every input-redirection target written in each piece of a command line,
+ * pieces being cut at the unquoted `; & | ( ) { }` and newlines. The shared
+ * reader keeps only the LAST `<` target of a segment and drops its
+ * descriptor number, so `git log --stdin <.env 3<revs.txt` reaches the
+ * rules above as a read from revs.txt. Here quotes and backslashes are
+ * stepped over, `<<` and `<<<` (heredocs, here-strings) are not input files,
+ * and a `<(...)` process substitution counts as the unsafe target it is.
+ */
+function inputTargetsByPiece(text) {
+    const pieces = [[]];
+    let quote = '';
+    for (let i = 0; i < text.length; i++) {
+        spend();
+        const ch = text[i];
+        if (quote) {
+            if (ch === quote) quote = '';
+            else if (ch === '\\' && quote === '"') i++;
+            continue;
+        }
+        if (ch === '\\') i++;
+        else if (ch === "'" || ch === '"') quote = ch;
+        else if (/[;&|(){}\n]/.test(ch) && !(ch === '&' && text[i - 1] === '<')) pieces.push([]);
+        else if (ch === '<' && text[i + 1] === '<') {
+            while (text[i + 1] === '<') i++;
+        } else if (ch === '<') {
+            let j = i + 1;
+            if (text[j] === '(') {
+                pieces.at(-1).push('/dev/fd/N');
+                continue;
+            }
+            if (text[j] === '&' || text[j] === '>') j++;
+            while (text[j] === ' ' || text[j] === '\t') j++;
+            let target = '';
+            let q = '';
+            for (; j < text.length; j++) {
+                const c = text[j];
+                if (q) {
+                    if (c === q) q = '';
+                    else target += c;
+                } else if (c === "'" || c === '"') q = c;
+                else if (c === '\\' && j + 1 < text.length) target += text[++j];
+                else if (/[\s;&|()<>]/.test(c)) break;
+                else target += c;
+            }
+            pieces.at(-1).push(target);
+        }
+    }
+    return pieces;
+}
+
+/**
+ * A piece with more than one input redirection, one of them unsafe, on a
+ * line that runs git or an exec. bash applies them all in order, so
+ * `git log --stdin <.env 3<&-` still feeds .env to git on stdin, and
+ * `{ git log --stdin; } <.env 3<revs.txt` and `exec <.env 3</dev/null; git
+ * log --stdin` do the same through a group and an exec; the single-target
+ * rules see only the last redirection. Fails closed on any such target.
+ */
+function multipleInputRefusal(command) {
+    if (!(/\bexec\b/.test(command) || holdsGit(command))) return null;
+    for (const piece of inputTargetsByPiece(command)) {
+        if (piece.length < 2) continue;
+        const bad = piece.find((t) => unsafeInputTarget(t) || DUP_FD.test(t));
+        if (bad !== undefined) {
+            return block(
+                `Blocked: \`<${bad}\` is one of several input redirections on a command that can reach git or an ` +
+                    'exec, and this hook reads only the last of them; bash applies every one, so the file can still ' +
+                    'be git\'s stdin (`git log --stdin <.env 3<revs.txt`). Write one input redirection per command. ' +
+                    READ_ADVICE
+            );
+        }
+    }
+    return null;
+}
+
 /** The action a `trap` builtin runs: the first word after its options, or undefined. */
 function trapAction(args) {
     let k = 0;
@@ -3120,6 +3196,8 @@ export function checkCommand(command, state = {}) {
         const r = execInputRefusal(words);
         if (r) return r;
     }
+    const several = multipleInputRefusal(command);
+    if (several) return several;
     let substitutionsRunGit;
     const runGit = () => (substitutionsRunGit ??= substitutions.some(holdsGit));
     const grouped = keywordGroupRefusal(segments, runGit) ?? subshellGroupRefusal(command);

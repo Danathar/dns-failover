@@ -2419,6 +2419,7 @@ const WRITES_ON_GIT = 'opens that file for writing before git starts';
 const READS_ON_GIT = 'git reading its input from';
 const AFTER_GROUP = 'ends a group holding git';
 const EXEC_OPENS = 'opens that input for the shell itself';
+const SEVERAL_INPUTS = 'one of several input redirections';
 const redirectBlocked = [
     ['git diff HEAD >.env', WRITES_ON_GIT],
     ['>.env git diff HEAD', WRITES_ON_GIT],
@@ -2468,6 +2469,12 @@ const redirectBlocked = [
     ['git log --stdin <r{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}', READS_ON_GIT],
     // a word after the trap action that names a checked command is still read
     ['trap : systemctl restart dnsmasq', '`trap` runs a command that is refused on its own'],
+    ['git log --stdin <.env 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env 3<&-', SEVERAL_INPUTS],
+    ['git log --stdin <revs.txt 3<.env', READS_ON_GIT],
+    ['{ git log --stdin; } <.env 3<revs.txt', SEVERAL_INPUTS],
+    ['exec <.env 3</dev/null; git log --stdin', SEVERAL_INPUTS],
+    ['git log --stdin <"$HOME/.netrc" 4<revs.txt', SEVERAL_INPUTS],
 ];
 
 const redirectAllowed = [
@@ -2495,6 +2502,8 @@ const redirectAllowed = [
     // trap with no action prints or lists the traps
     'trap -p; git log -1',
     'trap',
+    'git log --stdin <revs.txt 3<other.txt',
+    'git log --stdin <revs.txt 3<&-',
 ];
 
 for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed, ...redirectAllowed]) {
