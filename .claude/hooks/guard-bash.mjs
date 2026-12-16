@@ -50,7 +50,10 @@
 //     GIT_* / PAGER / EDITOR variables (inline or exported) other than
 //     identity and no-op pagers (GIT_EXTERNAL_DIFF=, GIT_TRACE=FILE, GIT_DIR=, ...).
 //   - `git diff` naming a file that can hold secrets (.env, .env.*, .netrc,
-//     *.pem, *.key, id_rsa and the other SSH private keys), or a path outside
+//     _netrc, .git-credentials, *.pem, *.key, *.priv, *.p12, *.pfx, *.jks,
+//     *.keystore, id_rsa and the other SSH private keys, any file under .ssh/
+//     but *.pub, gh/hosts.yml, .docker/config.json, containers/auth.json,
+//     .aws/credentials), or a path outside
 //     the checkout (`/dev/null`, `~/x`, `$PWD/x`, `../x`). git diffs two operands as
 //     plain files with no flag at all. After a folder change out of the
 //     checkout (cd, pushd, `git -C`, `env -C`, a wrapper) a relative path is
@@ -641,8 +644,16 @@ function arithmeticExpressions(input) {
 // A folder operand the shell rewrites before the program sees it.
 const EXPANDING_PATH = /[$`~{*?[\\]/;
 
-// The file shapes that hold secrets, matched on the last part of the path.
-const SECRET_FILE = /^(?:\.env(?:\..*)?|\.netrc|.*\.(?:pem|key)|id_(?:rsa|dsa|ecdsa|ed25519))$/i;
+// The file shapes that hold secrets, matched on the last part of the path:
+// .env files, netrc files and the git credential store, and private keys by
+// extension or SSH name (a FIDO `_sk` key too).
+const SECRET_FILE =
+    /^(?:\.env(?:\..*)?|[._]netrc|\.git-credentials|.*\.(?:pem|key|priv|p12|pfx|jks|keystore)|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?)$/i;
+
+// Login files known by their folder: the GitHub CLI login, the container
+// registry logins, the AWS keys, and any file under .ssh/ but a public key,
+// since a private key there may have any name (#273).
+const SECRET_PATH = /(?:^|\/)(?:gh\/hosts\.yml|\.docker\/config\.json|containers\/auth\.json|\.aws\/credentials|\.ssh\/[^/]+)$/;
 
 // `git diff` options whose next word is a string to search for, not a path.
 const DIFF_STRING_OPTIONS = new Set(['-S', '-G', '-I', '--ignore-matching-lines']);
@@ -652,8 +663,9 @@ const EXCLUDE_PATHSPEC = /^:(?:[!^]|\((?:[^)]*,)?exclude[,)])/;
 
 /** Whether an operand names a secret file, also as `REV:path`, `:(top)path`, `:/path` or with a trailing `*`. */
 function namesSecretFile(word) {
-    const path = word.slice(word.lastIndexOf(':') + 1).replace(/^\([^)]*\)/, '');
-    return SECRET_FILE.test(basename(path).replace(/\*+$/, ''));
+    const path = word.slice(word.lastIndexOf(':') + 1).replace(/^\([^)]*\)/, '').replace(/\*+$/, '');
+    if (SECRET_PATH.test(path) && !path.endsWith('.pub')) return true;
+    return SECRET_FILE.test(basename(path));
 }
 
 /** Whether a path has a glob character in its last part that a literal `.sh`/`.bash` ending, off a dotfile, does not bound. */
@@ -698,7 +710,7 @@ function checkSecretFileRead(what, args, stdinFrom, refuseExpansion = false) {
         }
         if (forms.some(namesSecretFile)) {
             return block(
-                `Blocked: \`${what}\` reading \`${word}\`, a file that can hold secrets (.env, .env.*, .netrc, keys); ` +
+                `Blocked: \`${what}\` reading \`${word}\`, a file that can hold secrets (.env, .env.*, .netrc, keys, logins); ` +
                     `${what} prints lines of the files it reads. Leave that file out.`
             );
         }

@@ -122,8 +122,11 @@ Git commands that could run a program, or read or write a file:
   option at all. Refused: `--no-index`; an operand outside the checkout, written
   absolute, with `..` or starting with `~`, `$HOME`, `$PWD`, `$OLDPWD` or
   `$TMPDIR` (braced forms too); and an operand naming a file that
-  can hold secrets (`.env`, `.env.*`, `.netrc`, `*.pem`, `*.key` and SSH private
-  keys such as `id_ed25519`).
+  can hold secrets (`.env`, `.env.*`, `.netrc`, `_netrc`, `.git-credentials`,
+  `*.pem`, `*.key`, `*.priv`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, SSH
+  private keys such as `id_ed25519` or `id_ed25519_sk`, any file under `.ssh/`
+  but a `*.pub`, and the login files `gh/hosts.yml`, `.docker/config.json`,
+  `containers/auth.json` and `.aws/credentials`).
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
   can print a line of the file.
 - **Named repository:** `--git-dir`, `--bare` and `--work-tree` before the git
