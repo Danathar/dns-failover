@@ -2356,6 +2356,19 @@ const checkerSecretBlocked = [
     ['sh -n x -c \'systemctl stop dnsmasq\'', '`systemctl stop`'],
     [`shellcheck x{${'{a,b}'.repeat(12)}`, 'more brace forms'],
     [`bash -s < x{${'{a,b}'.repeat(12)}`, 'more brace forms'],
+    // login stores, other private-key formats and any key under .ssh/ (#273)
+    ...[
+        '_netrc', '~/.git-credentials', 'signing.priv', 'cert.p12', 'cert.pfx', 'store.jks', 'release.keystore',
+        '~/.ssh/id_ed25519_sk', '~/.ssh/id_ecdsa_sk', '~/.ssh/deploy_key_github', '.ssh/config',
+        '~/.config/gh/hosts.yml', 'gh/hosts.yml', '~/.docker/config.json', '.docker/config.json',
+        '~/.config/containers/auth.json', 'containers/auth.json', '~/.aws/credentials', '.aws/credentials',
+    ].flatMap((name) => [
+        [`shellcheck ${name}`, SECRET],
+        [`bash -n ${name}`, SECRET],
+    ]),
+    ['git diff -- README.md tests/gh/hosts.yml', SECRET],
+    ['git diff -- README.md tests/.git-credentials', SECRET],
+    ['shellcheck - < ~/.aws/credentials', SECRET],
 ];
 
 const checkerSecretAllowed = [
@@ -2385,6 +2398,12 @@ const checkerSecretAllowed = [
     'bash --init-file /dev/null -c true .env',
     // only an option's =VALUE is split off; this is a file named x=.env
     'shellcheck x=.env',
+    // public keys, and names that only share a part with a login file (#273)
+    'shellcheck ~/.ssh/id_ed25519.pub',
+    'bash -n .ssh/deploy_key.pub',
+    'shellcheck id_ed25519_sk.sh gh-hosts.yml.sh credentials.sh config.json.sh',
+    'bash -n tests/hosts.yml tests/auth.json tests/credentials',
+    'shellcheck tests/.ssh-setup.sh',
 ];
 
 for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed]) {
@@ -2645,7 +2664,10 @@ test('every pre-approved Bash prefix is refused on a secret file, or listed as p
     }
     for (const prefix of prefixes) {
         if (PRINTS_NO_FILE_CONTENT.has(prefix)) continue;
-        for (const file of ['.env', '.env.local', '.netrc', 'server.pem', 'tls/server.key', '~/.ssh/id_ed25519']) {
+        for (const file of [
+            '.env', '.env.local', '.netrc', 'server.pem', 'tls/server.key', '~/.ssh/id_ed25519',
+            '~/.git-credentials', '~/.config/gh/hosts.yml', '~/.aws/credentials', '~/.ssh/deploy_key',
+        ]) {
             const r = run(`${prefix} ${file}`);
             assert.equal(r.status, 2, `\`${prefix} ${file}\` is pre-approved and was not refused: ${r.stderr}`);
         }
