@@ -3272,6 +3272,9 @@ export function checkCommand(command, state = {}) {
     }
     const several = multipleInputRefusal(command);
     if (several) return several;
+    // An eval string or trap action run above may have added git functions, so a
+    // wrapper of this line that calls one is collected again before the check.
+    if (holdsGit(command, state.gitFunctions)) for (const name of functionNames(command)) state.gitFunctions.add(name);
     const called = functionCallRefusal(command, segments, state.gitFunctions);
     if (called) return called;
     let substitutionsRunGit;
