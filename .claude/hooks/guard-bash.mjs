@@ -2759,9 +2759,10 @@ function runsGit(words) {
 }
 
 /** Whether a command text runs git in any of its segments or substitutions. */
-function holdsGit(text) {
+function holdsGit(text, calls) {
     spend();
-    return tokenize(text).some(runsGit) || extractSubstitutions(text).some(holdsGit);
+    const runs = (words) => runsGit(words) || (calls?.size > 0 && calls.has(commandWords(words)[0]));
+    return tokenize(text).some(runs) || extractSubstitutions(text).some((t) => holdsGit(t, calls));
 }
 
 /**
@@ -2810,7 +2811,7 @@ const COPROC_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
  * marks every open group, and a closer reads its segment's redirections
  * against the group it ends.
  */
-function keywordGroupRefusal(segments, substitutionsRunGit) {
+function keywordGroupRefusal(segments, substitutionsRunGit, calls) {
     const stack = [];
     for (const seg of segments) {
         spend();
@@ -2857,7 +2858,7 @@ function keywordGroupRefusal(segments, substitutionsRunGit) {
         const rest = seg.slice(i);
         // A substitution anywhere in the segment runs inside the group too (`{ x=$(git log --stdin); } <.env`).
         const substitution = seg.some((w) => /\$\(|`|\/dev\/fd\/N/.test(w));
-        if (stack.length && ((rest.length > 0 && runsGit(rest)) || (substitution && substitutionsRunGit()))) {
+        if (stack.length && ((rest.length > 0 && (runsGit(rest) || calls?.has(commandWords(rest)[0]))) || (substitution && substitutionsRunGit()))) {
             for (const group of stack) group.git = true;
         }
         if (closed?.git) {
@@ -2874,7 +2875,7 @@ function keywordGroupRefusal(segments, substitutionsRunGit) {
  * closeParen(), and when the text inside holds git, the redirections written
  * after its `)` are read. Subshells inside are read the same way.
  */
-function subshellGroupRefusal(text) {
+function subshellGroupRefusal(text, calls) {
     let found = null;
     walkExpanded(text, (t, i, inDouble) => {
         if (found) return t.length;
@@ -2888,11 +2889,11 @@ function subshellGroupRefusal(text) {
         if (inDouble || c !== '(') return undefined;
         const end = closeParen(t, i + 1);
         const body = t.slice(i + 1, Math.max(i + 1, end - 1));
-        if (holdsGit(body)) {
+        if (holdsGit(body, calls)) {
             const run = tokenize(`: ${t.slice(end)}`)[0];
             if (run) found = groupRunRefusal(run, ')');
         }
-        found ??= subshellGroupRefusal(body);
+        found ??= subshellGroupRefusal(body, calls);
         return end;
     });
     return found;
@@ -3039,9 +3040,7 @@ function functionNames(command) {
  * function holds git is not weighed: any function called with such a
  * redirection on that line is refused, which can only refuse more.
  */
-function functionCallRefusal(command, segments) {
-    if (!holdsGit(command)) return null;
-    const names = functionNames(command);
+function functionCallRefusal(command, segments, names) {
     if (names.size === 0) return null;
     for (const seg of segments) {
         const name = commandWords(seg)[0];
@@ -3234,6 +3233,10 @@ export function checkCommand(command, state = {}) {
     if (mentionsCdpath(command, segments)) state.cdpath = true;
     if (mentionsLink(command, segments)) state.linking = true;
     const startedInProject = cwdInProject(state);
+    // Functions defined on a line that runs git, kept on the state so an eval
+    // string or trap action of this line, which is read apart, still knows them (#272).
+    state.gitFunctions = new Set(state.gitFunctions);
+    if (holdsGit(command, state.gitFunctions)) for (const name of functionNames(command)) state.gitFunctions.add(name);
     // Kept on the state too, so read, printf -v or a loop giving one a value is refused.
     const integers = integerNames(segments);
     state.integers = new Set(state.integers);
@@ -3262,11 +3265,11 @@ export function checkCommand(command, state = {}) {
     }
     const several = multipleInputRefusal(command);
     if (several) return several;
-    const called = functionCallRefusal(command, segments);
+    const called = functionCallRefusal(command, segments, state.gitFunctions);
     if (called) return called;
     let substitutionsRunGit;
     const runGit = () => (substitutionsRunGit ??= substitutions.some(holdsGit));
-    const grouped = keywordGroupRefusal(segments, runGit) ?? subshellGroupRefusal(command);
+    const grouped = keywordGroupRefusal(segments, runGit, state.gitFunctions) ?? subshellGroupRefusal(command, state.gitFunctions);
     if (grouped) return grouped;
     // A substitution may run after a cd on the same line (`cd /tmp; x=$(git
     // diff a b)`), so a line that left the project checks them again from there.

@@ -2500,6 +2500,12 @@ const redirectBlocked = [
     ['function g() { git log --stdin; }; g <&3', FUNCTION_CALL],
     ['f() { git diff HEAD; }; f >notes.txt', FUNCTION_CALL],
     ['f() { git log --stdin; }\nf <.env', FUNCTION_CALL],
+    // the call read again from an eval string or a trap action, or wrapped in a group, keeps the redirection
+    ["f() { git log --stdin; }; eval 'f <.env'", FUNCTION_CALL],
+    ["f() { git diff HEAD; }; trap 'f >notes.txt' EXIT", FUNCTION_CALL],
+    ['f() { git log --stdin; }; { f; } <.env', AFTER_GROUP],
+    ['f() { git log --stdin; }; ( f ) <.env', AFTER_GROUP],
+    ['f() { git diff HEAD; }; { echo hi; f; } >notes.txt', AFTER_GROUP],
     ['f() { git log --stdin; }; f <.env', '`<.env` is written on a call to `f`'],
     ['f() { git diff HEAD; }; f >notes.txt', '`>notes.txt` is written on a call to `f`'],
     ['f() { git log --stdin; }; f <.env', 'truncates it. Redirect from a file inside the checkout'],
@@ -2554,6 +2560,9 @@ const redirectAllowed = [
     'f() { git log --stdin; }; f <revs.txt',
     'f() { git log -1; }; f >/dev/null 2>&1',
     'f() { git log -1; }; f; echo hi >out.txt',
+    "f() { git log --stdin; }; eval 'f <revs.txt'",
+    'f() { git log --stdin; }; { f; } <revs.txt',
+    "f() { echo hi; }; eval 'f <.env'",
     // a function called with a write on a line that runs no git
     'f() { echo hi; }; f >out.txt',
 ];
