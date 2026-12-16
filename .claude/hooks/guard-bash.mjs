@@ -2922,26 +2922,22 @@ function execInputRefusal(seg) {
     );
 }
 
-// The characters around a `{` or `}` that make it a word of its own.
-const WORD_EDGE = /[\s;&|()<>]/;
-
-/** Whether the brace at `i` stands as a word of its own, as `{` and `}` must to open or close a group. */
-function standsAlone(text, i) {
-    return (i === 0 || WORD_EDGE.test(text[i - 1])) && (i + 1 === text.length || WORD_EDGE.test(text[i + 1]));
-}
-
 /**
  * Every input-redirection target written in each piece of a command line,
- * pieces being cut at the unquoted `; & | ( ) { }` and newlines. The shared
+ * pieces being cut at the unquoted `; & | ( )` and newlines. The shared
  * reader keeps only the LAST `<` target of a segment and drops its
  * descriptor number, so `git log --stdin <.env 3<revs.txt` reaches the
  * rules above as a read from revs.txt. Here quotes and backslashes are
  * stepped over, `<<` and `<<<` (heredocs, here-strings) are not input files,
  * and a `<(...)` process substitution counts as the unsafe target it is.
  * Only what ends a command cuts a piece: a `$(...)` or backtick substitution
- * (whose body checkCommand() reads on its own), the `|` of a `>|` write, and
- * a brace inside a word (`HEAD@{1}`) are stepped over, so an ordinary operand
- * or redirection between two inputs cannot hide one of them.
+ * (whose body checkCommand() reads on its own) and the `|` of a `>|` write
+ * are stepped over, so an ordinary operand or redirection between two inputs
+ * cannot hide one of them. A brace never cuts: bash reads `{` and `}` as
+ * group words only where a command starts, after a `;`, `&`, `|`, `(`,
+ * newline or another such brace, which already cut, and anywhere else
+ * (`HEAD@{1}`, `git log --stdin <.env -- } 3<revs.txt`) a brace is an
+ * ordinary operand.
  */
 function inputTargetsByPiece(text) {
     const pieces = [[]];
@@ -2961,8 +2957,7 @@ function inputTargetsByPiece(text) {
             const end = text.indexOf('`', i + 1);
             i = end === -1 ? text.length : end;
         } else if (ch === '>' && text[i + 1] === '|') i++;
-        else if ((ch === '{' || ch === '}') && !standsAlone(text, i)) continue;
-        else if (/[;&|(){}\n]/.test(ch) && !(ch === '&' && (text[i - 1] === '<' || text[i - 1] === '>' || text[i + 1] === '>'))) pieces.push([]);
+        else if (/[;&|()\n]/.test(ch) && !(ch === '&' && (text[i - 1] === '<' || text[i - 1] === '>' || text[i + 1] === '>'))) pieces.push([]);
         else if (ch === '<' && text[i + 1] === '<') {
             while (text[i + 1] === '<') i++;
         } else if (ch === '<') {
@@ -3010,6 +3005,40 @@ function multipleInputRefusal(command) {
                     'exec, and this hook reads only the last of them; bash applies every one, so the file can still ' +
                     'be git\'s stdin (`git log --stdin <.env 3<revs.txt`). Write one input redirection per command. ' +
                     READ_ADVICE
+            );
+        }
+    }
+    return null;
+}
+
+// A shell function definition: `NAME()`, `NAME ( )` or `function NAME`.
+const FUNCTION_DEFINITION = /([^\s;&|(){}<>'"`$=\\]+)\s*\(\s*\)|\bfunction\s+([^\s;&|(){}<>'"`$=\\]+)/g;
+
+/**
+ * A redirection written on a call to a shell function defined on a line
+ * that runs git. bash applies it to every command in the function's body, so
+ * `f() { git log --stdin; }; f <.env` prints the file's first line as
+ * `git log --stdin <.env` does, and `f >.env` truncates the file. Which
+ * function holds git is not weighed: any function called with such a
+ * redirection on that line is refused, which can only refuse more.
+ */
+function functionCallRefusal(command, segments) {
+    const names = new Set();
+    for (const m of command.matchAll(FUNCTION_DEFINITION)) names.add(m[1] ?? m[2]);
+    if (names.size === 0 || !holdsGit(command)) return null;
+    for (const seg of segments) {
+        const name = commandWords(seg)[0];
+        if (!names.has(name)) continue;
+        const written = (seg.outs ?? []).find(writesPath);
+        const target = seg.stdinFrom;
+        const read = target !== undefined && (unsafeInputTarget(target) || DUP_FD.test(target));
+        if (written !== undefined || read) {
+            return block(
+                `Blocked: \`${written !== undefined ? `>${written}` : `<${target}`}\` is written on a call to ` +
+                    `\`${name}\`, a shell function defined on a line that runs git, and bash applies it to every ` +
+                    'command in the function, so `f() { git log --stdin; }; f <.env` prints the file as ' +
+                    '`git log --stdin <.env` does and `f >.env` truncates it. ' +
+                    `${written !== undefined ? WRITE_ADVICE : READ_ADVICE}`
             );
         }
     }
@@ -3216,6 +3245,8 @@ export function checkCommand(command, state = {}) {
     }
     const several = multipleInputRefusal(command);
     if (several) return several;
+    const called = functionCallRefusal(command, segments);
+    if (called) return called;
     let substitutionsRunGit;
     const runGit = () => (substitutionsRunGit ??= substitutions.some(holdsGit));
     const grouped = keywordGroupRefusal(segments, runGit) ?? subshellGroupRefusal(command);

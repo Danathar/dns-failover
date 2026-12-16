@@ -2420,6 +2420,7 @@ const READS_ON_GIT = 'git reading its input from';
 const AFTER_GROUP = 'ends a group holding git';
 const EXEC_OPENS = 'opens that input for the shell itself';
 const SEVERAL_INPUTS = 'one of several input redirections';
+const FUNCTION_CALL = 'a shell function defined on a line that runs git';
 const redirectBlocked = [
     ['git diff HEAD >.env', WRITES_ON_GIT],
     ['>.env git diff HEAD', WRITES_ON_GIT],
@@ -2487,6 +2488,22 @@ const redirectBlocked = [
     ['git log --stdin <.env HEAD@{1} 3<revs.txt', SEVERAL_INPUTS],
     ['git log --stdin <.env $(git rev-parse HEAD) 3<revs.txt', SEVERAL_INPUTS],
     ['git log --stdin <.env `git rev-parse HEAD | head -1` 3<revs.txt', SEVERAL_INPUTS],
+    // a lone brace written as an operand is an ordinary word, not the end of a group
+    ['git log --stdin <.env -- } 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env -- { 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env } 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env 2>&1 { 3<&-', SEVERAL_INPUTS],
+    // a redirection on a call to a function defined on a line that runs git reaches its body
+    ['f() { git log --stdin; }; f <.env', FUNCTION_CALL],
+    ['f () { git log --stdin; }; f <.env', FUNCTION_CALL],
+    ['function g { git log --stdin; }; g <.env', FUNCTION_CALL],
+    ['function g() { git log --stdin; }; g <&3', FUNCTION_CALL],
+    ['f() { git diff HEAD; }; f >notes.txt', FUNCTION_CALL],
+    ['f() { git log --stdin; }\nf <.env', FUNCTION_CALL],
+    ['f() { git log --stdin; }; f <.env', '`<.env` is written on a call to `f`'],
+    ['f() { git diff HEAD; }; f >notes.txt', '`>notes.txt` is written on a call to `f`'],
+    ['f() { git log --stdin; }; f <.env', 'truncates it. Redirect from a file inside the checkout'],
+    ['f() { git diff HEAD; }; f >notes.txt', 'truncates it. Read the output on stdout'],
     // a wrapper inside the group still runs git there
     ['{ env git diff HEAD; } >.env', AFTER_GROUP],
     // the whole reason, not only its opening words
@@ -2531,6 +2548,14 @@ const redirectAllowed = [
     'git log --stdin <revs.txt HEAD@{1} $(git rev-parse HEAD) >|/dev/null 3<other.txt 2>&1',
     // several inputs on a line that runs neither git nor exec are not this rule's business
     'sort <revs.txt 3<&4',
+    // a quoted brace operand beside two safe inputs
+    'git log --stdin <revs.txt -- "}" 3<other.txt',
+    // a function call with a safe redirection, or none, on a line that runs git
+    'f() { git log --stdin; }; f <revs.txt',
+    'f() { git log -1; }; f >/dev/null 2>&1',
+    'f() { git log -1; }; f; echo hi >out.txt',
+    // a function called with a write on a line that runs no git
+    'f() { echo hi; }; f >out.txt',
 ];
 
 for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed, ...redirectAllowed]) {

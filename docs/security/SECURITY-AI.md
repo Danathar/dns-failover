@@ -136,8 +136,10 @@ Git commands that could run a program, or read or write a file:
   each line it cannot read as a revision). The same redirections written after
   a group that holds git (`{ }`, `( )`, `if`, `for`, `while`, `case`, also
   behind `coproc` and `coproc NAME`), which bash applies to every command in
-  it. An `exec` that opens such an input for the whole shell (`exec <.env`,
-  `exec 3<.env`), also inside an `eval` string or a `trap` action, since every
+  it, and written on a call to a shell function defined on a line that runs
+  git (`f() { git log --stdin; }; f <.env`). An `exec` that opens such an
+  input for the whole shell (`exec <.env`, `exec 3<.env`), also inside an
+  `eval` string or a `trap` action, since every
   later command inherits it. `2>&1`, `>&2`, `>/dev/null` and `</dev/null` are
   not refused.
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
