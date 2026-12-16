@@ -2475,6 +2475,12 @@ const redirectBlocked = [
     ['{ git log --stdin; } <.env 3<revs.txt', SEVERAL_INPUTS],
     ['exec <.env 3</dev/null; git log --stdin', SEVERAL_INPUTS],
     ['git log --stdin <"$HOME/.netrc" 4<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env 2>&1 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env >&2 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env &>/dev/null 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env 2>&1 3<&-', SEVERAL_INPUTS],
+    ['{ git log --stdin; } <.env 2>&1 3<revs.txt', SEVERAL_INPUTS],
+    ['exec <.env 2>&1 3</dev/null; git log --stdin', SEVERAL_INPUTS],
 ];
 
 const redirectAllowed = [

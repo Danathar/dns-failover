@@ -2944,7 +2944,7 @@ function inputTargetsByPiece(text) {
         }
         if (ch === '\\') i++;
         else if (ch === "'" || ch === '"') quote = ch;
-        else if (/[;&|(){}\n]/.test(ch) && !(ch === '&' && text[i - 1] === '<')) pieces.push([]);
+        else if (/[;&|(){}\n]/.test(ch) && !(ch === '&' && (text[i - 1] === '<' || text[i - 1] === '>' || text[i + 1] === '>'))) pieces.push([]);
         else if (ch === '<' && text[i + 1] === '<') {
             while (text[i + 1] === '<') i++;
         } else if (ch === '<') {
