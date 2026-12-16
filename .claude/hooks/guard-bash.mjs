@@ -661,10 +661,14 @@ const DIFF_STRING_OPTIONS = new Set(['-S', '-G', '-I', '--ignore-matching-lines'
 // `:!.env`, `:^.env` and `:(exclude).env` leave the file out of the diff.
 const EXCLUDE_PATHSPEC = /^:(?:[!^]|\((?:[^)]*,)?exclude[,)])/;
 
+// The .ssh folder itself and anything under it at any depth: a private key
+// may sit in a subfolder (`~/.ssh/keys/deploy`) under any name (#277).
+const SSH_PATH = /(?:^|\/)\.ssh(?:\/|$)/;
+
 /** Whether an operand names a secret file, also as `REV:path`, `:(top)path`, `:/path` or with a trailing `*`. */
 function namesSecretFile(word) {
     const path = word.slice(word.lastIndexOf(':') + 1).replace(/^\([^)]*\)/, '').replace(/\*+$/, '');
-    if (SECRET_PATH.test(path) && !path.endsWith('.pub')) return true;
+    if ((SECRET_PATH.test(path) || SSH_PATH.test(path)) && !path.endsWith('.pub')) return true;
     return SECRET_FILE.test(basename(path));
 }
 
