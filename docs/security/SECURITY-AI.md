@@ -122,11 +122,12 @@ Git commands that could run a program, or read or write a file:
   option at all. Refused: `--no-index`; an operand outside the checkout, written
   absolute, with `..` or starting with `~`, `$HOME`, `$PWD`, `$OLDPWD` or
   `$TMPDIR` (braced forms too); and an operand naming a file that
-  can hold secrets (`.env`, `.env.*`, `.netrc`, `_netrc`, `.git-credentials`,
+  can hold secrets (`.env`, `.env.*`, `.netrc`, `_netrc`, `.npmrc`, `.git-credentials`,
   `*.pem`, `*.key`, `*.priv`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, SSH
   private keys such as `id_ed25519` or `id_ed25519_sk`, any file under `.ssh/`
   but a `*.pub`, and the login files `gh/hosts.yml`, `.docker/config.json`,
-  `containers/auth.json`, `.aws/credentials` and `git/credentials`, git's
+  `containers/auth.json`, `.aws/credentials`, `.kube/config`,
+  `gcloud/application_default_credentials.json` and `git/credentials`, git's
   credential store under the XDG config folder).
 - **Redirection:** a redirection that writes a path on git (`git diff HEAD
   >.env`, `>.env git diff HEAD`: the shell truncates the file before git

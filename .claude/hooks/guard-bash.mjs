@@ -51,9 +51,10 @@
 //     identity and no-op pagers (GIT_EXTERNAL_DIFF=, GIT_TRACE=FILE, GIT_DIR=, ...).
 //   - `git diff` naming a file that can hold secrets (.env, .env.*, .netrc,
 //     _netrc, .git-credentials, *.pem, *.key, *.priv, *.p12, *.pfx, *.jks,
-//     *.keystore, id_rsa and the other SSH private keys, any file under .ssh/
-//     but *.pub, gh/hosts.yml, .docker/config.json, containers/auth.json,
-//     .aws/credentials, git/credentials), or a path outside
+//     *.keystore, .npmrc, id_rsa and the other SSH private keys, any file under
+//     .ssh/ but *.pub, gh/hosts.yml, .docker/config.json, containers/auth.json,
+//     .aws/credentials, .kube/config, gcloud/application_default_credentials.json,
+//     git/credentials), or a path outside
 //     the checkout (`/dev/null`, `~/x`, `$PWD/x`, `../x`). git diffs two operands as
 //     plain files with no flag at all. After a folder change out of the
 //     checkout (cd, pushd, `git -C`, `env -C`, a wrapper) a relative path is
@@ -659,17 +660,18 @@ function arithmeticExpressions(input) {
 const EXPANDING_PATH = /[$`~{*?[\\]/;
 
 // The file shapes that hold secrets, matched on the last part of the path:
-// .env files, netrc files and the git credential store, and private keys by
-// extension or SSH name (a FIDO `_sk` key too).
+// .env files, netrc files, the npm login file and the git credential store,
+// and private keys by extension or SSH name (a FIDO `_sk` key too).
 const SECRET_FILE =
-    /^(?:\.env(?:\..*)?|[._]netrc|\.git-credentials|.*\.(?:pem|key|priv|p12|pfx|jks|keystore)|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?)$/i;
+    /^(?:\.env(?:\..*)?|[._]netrc|\.npmrc|\.git-credentials|.*\.(?:pem|key|priv|p12|pfx|jks|keystore)|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?)$/i;
 
 // Login files known by their folder: the GitHub CLI login, the container
-// registry logins, the AWS keys, git's credential store under the XDG config
+// registry logins, the AWS keys, kubectl's config and the Google Cloud
+// application default credentials, git's credential store under the XDG config
 // folder (`~/.config/git/credentials`, #272), and any file under .ssh/ but a
 // public key, since a private key there may have any name (#273).
 const SECRET_PATH =
-    /(?:^|\/)(?:gh\/hosts\.yml|\.docker\/config\.json|containers\/auth\.json|\.aws\/credentials|git\/credentials|\.ssh\/[^/]+)$/;
+    /(?:^|\/)(?:gh\/hosts\.yml|\.docker\/config\.json|containers\/auth\.json|\.aws\/credentials|\.kube\/config|gcloud\/application_default_credentials\.json|git\/credentials|\.ssh\/[^/]+)$/;
 
 // `git diff` options whose next word is a string to search for, not a path.
 const DIFF_STRING_OPTIONS = new Set(['-S', '-G', '-I', '--ignore-matching-lines']);
