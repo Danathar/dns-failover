@@ -43,7 +43,7 @@
 //     program on the pre-approved read commands: --output[=FILE], --no-index,
 //     --ext-diff, git grep -O/--open-files-in-pager, --exec-path=DIR,
 //     --shallow-file (reads a file the index need not hold), and
-//     `-c` keys such as diff.external, core.pager, alias.*, protocol.*
+//     `-c` keys such as diff.external, core.fsmonitor, core.pager, alias.*, protocol.*
 //     (protocol.ext.allow=always); --upload-pack (and its abbreviations such
 //     as --upl), --exec and clone/ls-remote -u on git
 //     fetch|pull|clone|ls-remote|archive, which run the named program;
@@ -63,7 +63,9 @@
 //     (below), unless `git -C` brings git back inside.
 //   - shellcheck, and a shell without -c (the pre-approved `bash -n`), with an
 //     operand, an option's =VALUE or a `<` stdin file naming one of the same
-//     secret files: they print lines of the files they read.
+//     secret files: they print lines of the files they read. shellcheck is
+//     also refused any such word outside the checkout (`~/.pypirc`, `/tmp/x`,
+//     `../x`), since no list of secret names is complete.
 //   - a redirection that writes a path on git (`git diff HEAD >.env`
 //     truncates the file before git runs), and an input redirection on git
 //     from a file outside the checkout, a word bash rewrites, a descriptor
@@ -734,6 +736,52 @@ function checkSecretFileRead(what, args, stdinFrom, refuseExpansion = false) {
             return block(
                 `Blocked: \`${what}\` reading \`${word}\`, a file that can hold secrets (.env, .env.*, .netrc, keys, logins); ` +
                     `${what} prints lines of the files it reads. Leave that file out.`
+            );
+        }
+    }
+    return null;
+}
+
+// shellcheck's short options that take no value. Any other letter in a short
+// word is read as one that does, and the rest of the word as its value
+// (`-P../x`, `-xP/tmp` name a folder it reads sourced files from).
+const SHELLCHECK_FLAG_LETTERS = /^[axV]*/;
+
+/** The parts of one shellcheck word that could name a file or folder it reads. */
+function checkerPaths(word) {
+    if (word === '-' || word === '--') return [];
+    if (word.startsWith('--')) return word.includes('=') ? [word.slice(word.indexOf('=') + 1)] : [];
+    if (word.startsWith('-')) {
+        const rest = word.slice(1).replace(SHELLCHECK_FLAG_LETTERS, '');
+        return rest.length > 1 ? [rest.slice(1)] : [];
+    }
+    return [word];
+}
+
+/**
+ * shellcheck quotes each line it flags, so a file outside the checkout that
+ * no secret-file list names (`~/.pypirc`, `/tmp/x`, `../x`, `$HOME/x`) would
+ * still be printed in part. No list of names can be complete, so every word
+ * that could name a file shellcheck reads (an operand, which is also how the
+ * value of the option before it is read, an option's attached value, and a
+ * `<` stdin file) must stay inside the checkout, read from the folder the
+ * shell is in. A value such as `-s bash` or `-e SC2086` is read as a path
+ * too, which can only over-refuse.
+ */
+function checkCheckerOutside(what, args, stdinFrom, state) {
+    const dir = cwdOf(state);
+    const away = !cwdInProject(state);
+    const words = args.flatMap(checkerPaths);
+    if (stdinFrom !== undefined) words.push(stdinFrom);
+    for (const word of words) {
+        spend();
+        const forms = braceForms(word);
+        if (forms === null) return block(`Blocked: \`${what} ${word}\` has more brace forms than this hook reads.`);
+        if (forms.some((form) => leavesProject(form, dir, away))) {
+            return block(
+                `Blocked: \`${what}\` reading \`${word}\`, a path outside the checkout or one read from a folder ` +
+                    `this hook cannot place inside it; ${what} prints lines of the files it reads, and a file outside ` +
+                    'the checkout may hold secrets no list names. Run it from the checkout on files inside it.'
             );
         }
     }
@@ -2497,7 +2545,7 @@ function checkSegment(words, state) {
         return args.some(isProtected) ? blockProtected(`Sourcing ${args.find(isProtected)}`) : null;
     }
     if (cmd === 'find') return checkFindExec(args, here);
-    if (cmd === 'shellcheck') return checkSecretFileRead(cmd, args, stdinFrom, true);
+    if (cmd === 'shellcheck') return checkSecretFileRead(cmd, args, stdinFrom, true) ?? checkCheckerOutside(cmd, args, stdinFrom, here);
     if (SHELLS.has(cmd)) {
         // `bash -n` is pre-approved in .claude/settings.json because -n parses a
         // script without running it, but a later `+n` or `+o noexec` turns -n off
