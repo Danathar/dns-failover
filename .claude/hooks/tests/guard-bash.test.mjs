@@ -2381,6 +2381,16 @@ const checkerSecretBlocked = [
     ['git diff -- README.md tests/gh/hosts.yml', SECRET],
     ['git diff -- README.md tests/.git-credentials', SECRET],
     ['shellcheck - < ~/.aws/credentials', SECRET],
+    // kubectl's config, the npm login file and the Google Cloud application default credentials
+    ...[
+        '~/.kube/config', '.kube/config', '~/.npmrc', '.npmrc',
+        '~/.config/gcloud/application_default_credentials.json', 'gcloud/application_default_credentials.json',
+    ].flatMap((name) => [
+        [`shellcheck ${name}`, SECRET],
+        [`bash -n ${name}`, SECRET],
+    ]),
+    ['git diff -- README.md tests/.kube/config', SECRET],
+    ['git diff -- README.md tests/.npmrc', SECRET],
     // git's credential store under the XDG config folder (#272)
     ['shellcheck ~/.config/git/credentials', SECRET],
     ['bash -n .config/git/credentials', SECRET],
@@ -2427,6 +2437,7 @@ const checkerSecretAllowed = [
     'shellcheck tests/.ssh-setup.sh',
     // a login file's path only at the start of the name, not its end
     'shellcheck tests/gh/hosts.yml.sh tests/.aws/credentials.sh',
+    'shellcheck tests/.kube/config.sh tests/.npmrc.sh tests/my.npmrc.sh',
 ];
 
 // Redirections that reach git (#272): written on git itself, after a group
