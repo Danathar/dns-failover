@@ -747,15 +747,21 @@ function checkSecretFileRead(what, args, stdinFrom, refuseExpansion = false) {
 // (`-P../x`, `-xP/tmp` name a folder it reads sourced files from).
 const SHELLCHECK_FLAG_LETTERS = /^[axV]*/;
 
-/** The parts of one shellcheck word that could name a file or folder it reads. */
+/**
+ * The parts of one shellcheck word that could name a file or folder it reads.
+ * `-P`/`--source-path` take a colon-separated list of folders, so every value
+ * is split at `:` and each part is vetted (`-P scripts:/srv`). A file name with
+ * a colon in it is over-refused only when one part leaves the checkout.
+ */
 function checkerPaths(word) {
     if (word === '-' || word === '--') return [];
-    if (word.startsWith('--')) return word.includes('=') ? [word.slice(word.indexOf('=') + 1)] : [];
-    if (word.startsWith('-')) {
+    let values;
+    if (word.startsWith('--')) values = word.includes('=') ? [word.slice(word.indexOf('=') + 1)] : [];
+    else if (word.startsWith('-')) {
         const rest = word.slice(1).replace(SHELLCHECK_FLAG_LETTERS, '');
-        return rest.length > 1 ? [rest.slice(1)] : [];
-    }
-    return [word];
+        values = rest.length > 1 ? [rest.slice(1)] : [];
+    } else values = [word];
+    return values.flatMap((value) => (value.includes(':') ? [value, ...value.split(':')] : [value]));
 }
 
 /**

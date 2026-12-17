@@ -103,7 +103,7 @@ The host rule and the tools around it:
   can hold secrets (the `git diff` list below). shellcheck quotes the lines it
   flags and `bash -n` prints the line it cannot parse, so either can show a
   token. shellcheck is also refused a plain file outside the checkout, whatever
-  its name (`~/.pypirc`, `/tmp/x`, `../x`, `$HOME/x`): every operand, option
+  its name (`~/.pypirc`, `/etc/x`, `../x`, `$HOME/x`): every operand, option
   value and `<` stdin file must stay inside the checkout, read from the folder
   the shell is in, since no list of secret names is complete. A test reads `.claude/settings.json` and refuses every pre-approved
   `Bash(PREFIX:*)` rule on each secret file shape, unless the rule is listed as
