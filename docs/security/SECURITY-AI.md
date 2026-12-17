@@ -126,7 +126,25 @@ Git commands that could run a program, or read or write a file:
   `*.pem`, `*.key`, `*.priv`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, SSH
   private keys such as `id_ed25519` or `id_ed25519_sk`, any file under `.ssh/`
   but a `*.pub`, and the login files `gh/hosts.yml`, `.docker/config.json`,
-  `containers/auth.json` and `.aws/credentials`).
+  `containers/auth.json`, `.aws/credentials` and `git/credentials`, git's
+  credential store under the XDG config folder).
+- **Redirection:** a redirection that writes a path on git (`git diff HEAD
+  >.env`, `>.env git diff HEAD`: the shell truncates the file before git
+  runs), and an input redirection on git from a file outside the checkout, a
+  word bash rewrites, a descriptor (`<&3`) or a file that can hold secrets
+  (`git log --stdin <.env`, `git log --stdin <~/.git-credentials`; git prints
+  each line it cannot read as a revision). The same redirections written after
+  a group that holds git (`{ }`, `( )`, `if`, `for`, `while`, `case`, also
+  behind `coproc` and `coproc NAME`), which bash applies to every command in
+  it, and written on a call to a shell function defined on a line that runs
+  git (`f() { git log --stdin; }; f <.env`), also one an `eval` string or
+  `trap` action defines. Several input redirections on one command of a line
+  that runs git or an `exec`, when any of them is unsafe (`git log --stdin
+  <.env 3<revs.txt`), since bash applies every one. An `exec` that opens such an
+  input for the whole shell (`exec <.env`, `exec 3<.env`), also inside an
+  `eval` string or a `trap` action, since every
+  later command inherits it. `2>&1`, `>&2`, `>/dev/null` and `</dev/null` are
+  not refused.
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
   can print a line of the file.
 - **Named repository:** `--git-dir`, `--bare` and `--work-tree` before the git
@@ -239,8 +257,6 @@ permits nothing: `AGENTS.md` and this policy still apply.
 
 - Deliberate disguise: a command name or path held in a variable or produced by
   a substitution, or a script written to disk and then run.
-- A redirection on a git command, whose target file the hook does not check:
-  `git diff HEAD >.env`, `>.env git diff HEAD`, `git log --stdin <.env`.
 - Brace expansion that builds an option: `git log -p --outpu{t,t}=.env -1`.
 - `git branch -D topic` and the other ways to force-delete, move or rename over
   a local branch.

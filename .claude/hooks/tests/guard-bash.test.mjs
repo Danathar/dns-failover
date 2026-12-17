@@ -2381,6 +2381,10 @@ const checkerSecretBlocked = [
     ['git diff -- README.md tests/gh/hosts.yml', SECRET],
     ['git diff -- README.md tests/.git-credentials', SECRET],
     ['shellcheck - < ~/.aws/credentials', SECRET],
+    // git's credential store under the XDG config folder (#272)
+    ['shellcheck ~/.config/git/credentials', SECRET],
+    ['bash -n .config/git/credentials', SECRET],
+    ['git diff -- README.md tests/git/credentials', SECRET],
 ];
 
 const checkerSecretAllowed = [
@@ -2421,16 +2425,192 @@ const checkerSecretAllowed = [
     'shellcheck id_ed25519_sk.sh gh-hosts.yml.sh credentials.sh config.json.sh',
     'bash -n tests/hosts.yml tests/auth.json tests/credentials',
     'shellcheck tests/.ssh-setup.sh',
+    // a login file's path only at the start of the name, not its end
+    'shellcheck tests/gh/hosts.yml.sh tests/.aws/credentials.sh',
 ];
 
-for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed]) {
+// Redirections that reach git (#272): written on git itself, after a group
+// that holds it (bash applies them to every command inside), or opened for the
+// whole shell by an exec, also from an eval string or a trap action.
+const WRITES_ON_GIT = 'opens that file for writing before git starts';
+const READS_ON_GIT = 'git reading its input from';
+const AFTER_GROUP = 'ends a group holding git';
+const EXEC_OPENS = 'opens that input for the shell itself';
+const SEVERAL_INPUTS = 'one of several input redirections';
+const FUNCTION_CALL = 'a shell function defined on a line that runs git';
+const redirectBlocked = [
+    ['git diff HEAD >.env', WRITES_ON_GIT],
+    ['>.env git diff HEAD', WRITES_ON_GIT],
+    ['git log -1 >>notes.txt', WRITES_ON_GIT],
+    ['coproc git diff HEAD >.env', WRITES_ON_GIT],
+    ['git log --stdin <.env', READS_ON_GIT],
+    ['git log --stdin <~/.git-credentials', READS_ON_GIT],
+    ['git log --stdin <"$HOME/.git-credentials"', READS_ON_GIT],
+    ['git log --stdin <.config/git/credentials', READS_ON_GIT],
+    ['git log --stdin <~/.ssh/id_ecdsa', READS_ON_GIT],
+    ['git log --stdin <../revs.txt', READS_ON_GIT],
+    ['git log --stdin <revs.*', READS_ON_GIT],
+    ['git log --stdin <&3', READS_ON_GIT],
+    ['exec 3<.env; git log --stdin <&3', READS_ON_GIT],
+    ['{ git diff HEAD; } >.env', AFTER_GROUP],
+    ['( git diff HEAD ) >.env', AFTER_GROUP],
+    ['if true; then git diff HEAD; fi >.env', AFTER_GROUP],
+    ['for i in 1; do git diff HEAD; done >.env', AFTER_GROUP],
+    ['while false; do git log -1; done <.env', AFTER_GROUP],
+    ['case x in x) git diff HEAD;; esac >.env', AFTER_GROUP],
+    ['coproc { git diff HEAD; } >.env', AFTER_GROUP],
+    ['coproc NAME { git diff HEAD; } >.env', AFTER_GROUP],
+    ['{ git log --stdin; } <.env', AFTER_GROUP],
+    ['( git log --stdin ) <.env', AFTER_GROUP],
+    ['if true; then git log --stdin; fi <.env', AFTER_GROUP],
+    ['coproc { git log --stdin; } <.env', AFTER_GROUP],
+    ['{ x=$(git log --stdin); } <.env', AFTER_GROUP],
+    ['until false; do git log --stdin; done <.env', AFTER_GROUP],
+    ['select x in a; do git log --stdin; done <.env', AFTER_GROUP],
+    // a group opened right after a reserved word still stands where a command does
+    ['! { git log --stdin; } <.env', AFTER_GROUP],
+    ['if true; then { git log --stdin; } <.env; fi', AFTER_GROUP],
+    ['if false; then :; else { git log --stdin; } <.env; fi', AFTER_GROUP],
+    ['if false; then :; elif { git log --stdin; } <.env; then :; fi', AFTER_GROUP],
+    ['for i in 1; do { git log --stdin; } <.env; done', AFTER_GROUP],
+    ['exec <.env; git log --stdin', EXEC_OPENS],
+    ['exec 0<.env; git log --stdin', EXEC_OPENS],
+    ['{ exec <.env; git log --stdin; }', EXEC_OPENS],
+    ["eval 'exec <.env'; git log --stdin", EXEC_OPENS],
+    ["trap 'exec <.env' DEBUG; git log --stdin", EXEC_OPENS],
+    ["exec <.env; bash -c 'git log --stdin'", EXEC_OPENS],
+    ['exec <~/.netrc', EXEC_OPENS],
+    // a written name that only holds digits somewhere is still a file
+    ['git log -1 >out2', WRITES_ON_GIT],
+    ['git log -1 >2026-log.txt', WRITES_ON_GIT],
+    // descriptors other than 0, also spelled with leading zeros or more digits
+    ['git log --stdin <&03', READS_ON_GIT],
+    ['git log --stdin <&12', READS_ON_GIT],
+    // a path out of the checkout, or a word bash rewrites, even with digits in it
+    ['git log --stdin </tmp/revs2', READS_ON_GIT],
+    ['git log --stdin <1*', READS_ON_GIT],
+    ['git log --stdin <..', READS_ON_GIT],
+    // brace groups make several words (an ambiguous redirect), or too many to read
+    ['git log --stdin <revs.{txt,md}', READS_ON_GIT],
+    ['git log --stdin <r{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}', READS_ON_GIT],
+    // a word after the trap action that names a checked command is still read
+    ['trap : systemctl restart dnsmasq', '`trap` runs a command that is refused on its own'],
+    ['git log --stdin <.env 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env 3<&-', SEVERAL_INPUTS],
+    ['git log --stdin <revs.txt 3<.env', READS_ON_GIT],
+    ['{ git log --stdin; } <.env 3<revs.txt', SEVERAL_INPUTS],
+    ['exec <.env 3</dev/null; git log --stdin', SEVERAL_INPUTS],
+    ['git log --stdin <"$HOME/.netrc" 4<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env 2>&1 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env >&2 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env &>/dev/null 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env 2>&1 3<&-', SEVERAL_INPUTS],
+    ['{ git log --stdin; } <.env 2>&1 3<revs.txt', SEVERAL_INPUTS],
+    ['exec <.env 2>&1 3</dev/null; git log --stdin', SEVERAL_INPUTS],
+    // an ordinary operand or write between the two inputs does not end the command
+    ['git log --stdin <.env >|/dev/null 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env 2>|/dev/null 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env HEAD@{1} 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env $(git rev-parse HEAD) 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env `git rev-parse HEAD | head -1` 3<revs.txt', SEVERAL_INPUTS],
+    // a lone brace written as an operand is an ordinary word, not the end of a group
+    ['git log --stdin <.env -- } 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env -- { 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env } 3<revs.txt', SEVERAL_INPUTS],
+    ['git log --stdin <.env 2>&1 { 3<&-', SEVERAL_INPUTS],
+    // a redirection on a call to a function defined on a line that runs git reaches its body
+    ['f() { git log --stdin; }; f <.env', FUNCTION_CALL],
+    ['f () { git log --stdin; }; f <.env', FUNCTION_CALL],
+    ['function g { git log --stdin; }; g <.env', FUNCTION_CALL],
+    ['function g() { git log --stdin; }; g <&3', FUNCTION_CALL],
+    ['f() { git diff HEAD; }; f >notes.txt', FUNCTION_CALL],
+    ['f() { git log --stdin; }\nf <.env', FUNCTION_CALL],
+    // git run only in a substitution, or behind coproc, still makes the line one that runs git
+    ['f() { echo "$(git log --stdin)"; }; f <.env', FUNCTION_CALL],
+    ['coproc git log -1; f() { cat; }; f <.env', FUNCTION_CALL],
+    ['coproc NAME { git log -1; }; f() { cat; }; f <.env', FUNCTION_CALL],
+    // the call read again from an eval string or a trap action, or wrapped in a group, keeps the redirection
+    ["f() { git log --stdin; }; eval 'f <.env'", FUNCTION_CALL],
+    ["f() { git diff HEAD; }; trap 'f >notes.txt' EXIT", FUNCTION_CALL],
+    ['f() { git log --stdin; }; { f; } <.env', AFTER_GROUP],
+    ['f() { git log --stdin; }; ( f ) <.env', AFTER_GROUP],
+    // a function defined inside an eval string or trap action is known to the line that calls it
+    ["eval 'f() { git log --stdin; }'; f <.env", FUNCTION_CALL],
+    ["eval 'f() { git log --stdin; }'; { f; } <.env", AFTER_GROUP],
+    ["eval 'g() { git log --stdin; }'; f() { g; }; f <.env", FUNCTION_CALL],
+    ["eval 'g() { git log --stdin; }'; f() { g; }; { f; } <.env", AFTER_GROUP],
+    // a group whose substitution calls such a function keeps the group's redirection refusal
+    ['f() { git log --stdin; }; { x=$(f); } <.env', AFTER_GROUP],
+    ['f() { git diff HEAD; }; { echo hi; f; } >notes.txt', AFTER_GROUP],
+    ['f() { git log --stdin; }; f <.env', '`<.env` is written on a call to `f`'],
+    ['f() { git diff HEAD; }; f >notes.txt', '`>notes.txt` is written on a call to `f`'],
+    ['f() { git log --stdin; }; f <.env', 'truncates it. Redirect from a file inside the checkout'],
+    ['f() { git diff HEAD; }; f >notes.txt', 'truncates it. Read the output on stdout'],
+    // a wrapper inside the group still runs git there
+    ['{ env git diff HEAD; } >.env', AFTER_GROUP],
+    // the whole reason, not only its opening words
+    [
+        '{ git diff HEAD; } >.env',
+        'applies a redirection written there to every command inside the group, so the file is opened for writing and truncated before git runs',
+    ],
+    [
+        '( git log --stdin ) <.env',
+        'hands that input to every command inside the group, so git log --stdin prints its lines as it would with the redirection written on git itself',
+    ],
+];
+
+const redirectAllowed = [
+    'git log -1 2>&1',
+    'git log -1 >&2',
+    'git diff HEAD >/dev/null',
+    'git log --stdin <revs.txt',
+    '{ git log -1; } 2>&1',
+    '( git log -1 ) 2>&1',
+    '{ echo hi; } >out.txt; git log -1',
+    'while read -r rev; do git log -1; done <revs.txt',
+    'coproc git log -1',
+    'coproc { git log -1; } 2>&1',
+    'exec </dev/null; git log --stdin',
+    // closing a descriptor, or duplicating one of any width, writes no file
+    'git log -1 >&-',
+    'git log -1 >&10',
+    // fd 0 is stdin itself, also spelled 00
+    'git log --stdin <&0',
+    'git log --stdin <&00',
+    // a plain name in the checkout, with digits or a folder in it
+    'git log --stdin <revs2',
+    'git log --stdin <2026-revs.txt',
+    'git log --stdin <tests/revs.txt',
+    // trap with no action prints or lists the traps
+    'trap -p; git log -1',
+    'trap',
+    'git log --stdin <revs.txt 3<other.txt',
+    'git log --stdin <revs.txt 3<&-',
+    // ordinary operands and writes beside two safe inputs
+    'git log --stdin <revs.txt HEAD@{1} $(git rev-parse HEAD) >|/dev/null 3<other.txt 2>&1',
+    // several inputs on a line that runs neither git nor exec are not this rule's business
+    'sort <revs.txt 3<&4',
+    // a quoted brace operand beside two safe inputs
+    'git log --stdin <revs.txt -- "}" 3<other.txt',
+    // a function call with a safe redirection, or none, on a line that runs git
+    'f() { git log --stdin; }; f <revs.txt',
+    'f() { git log -1; }; f >/dev/null 2>&1',
+    'f() { git log -1; }; f; echo hi >out.txt',
+    "f() { git log --stdin; }; eval 'f <revs.txt'",
+    'f() { git log --stdin; }; { f; } <revs.txt',
+    "f() { echo hi; }; eval 'f <.env'",
+    // a function called with a write on a line that runs no git
+    'f() { echo hi; }; f >out.txt',
+];
+
+for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed, ...redirectAllowed]) {
     test(`allows: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 0, `expected allow, got ${r.status}: ${r.stderr}`);
     });
 }
 
-for (const [command, fragment] of [...blocked, ...hostBlocked, ...wrapperBlocked, ...diffBlocked, ...checkerSecretBlocked]) {
+for (const [command, fragment] of [...blocked, ...hostBlocked, ...wrapperBlocked, ...diffBlocked, ...checkerSecretBlocked, ...redirectBlocked]) {
     test(`blocks: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 2, `expected block, got ${r.status}`);
@@ -2444,6 +2624,31 @@ for (const [command, fragment] of [...blocked, ...hostBlocked, ...wrapperBlocked
         assert.match(r.stderr, /Danathar\/dns-failover/);
     });
 }
+
+test('a redirection refusal on git says why and what to do instead (#272)', () => {
+    // The table rows match only the opening of each reason; the rest tells the agent how to go on.
+    for (const [command, parts] of [
+        [
+            'git diff HEAD >.env',
+            [
+                'truncated whatever git then prints (`git diff HEAD >.env` empties .env). ',
+                'Read the output on stdout, or pipe it (2>&1, >&2 and >/dev/null are not refused).',
+            ],
+        ],
+        [
+            'git log --stdin <.env',
+            [
+                'first, a descriptor opened on a file this hook cannot see, or a file that can hold secrets; ',
+                "git log --stdin prints each line it cannot read as a revision, so the file's lines reach the output. ",
+                'Redirect from a file inside the checkout, spelled out in full (</dev/null is not refused).',
+            ],
+        ],
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, command);
+        for (const part of parts) assert.ok(r.stderr.includes(part), `${command} should say "${part}": ${r.stderr}`);
+    }
+});
 
 test('a secret-file refusal of a checker says why and what to do instead', () => {
     // The table rows match only the opening of each reason; the advice is what tells the agent how to go on.
