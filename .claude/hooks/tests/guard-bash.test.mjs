@@ -2414,6 +2414,8 @@ const checkerSecretBlocked = [
         '~/.pypirc', '/tmp/x', '../x', '~/.ssh/keys/deploy.pub', '~/.ssh/id_ed25519.pub', '/etc/passwd',
         'tests/../../x', '-P/tmp', '-xP ../x', '--rcfile=/tmp/rc', '--rcfile /tmp/rc', 'scripts/x.sh {a.sh,../b.sh}',
         '-x -P scripts:/srv scripts/x.sh', '-P scripts:../x scripts/x.sh', '--source-path=scripts:/srv scripts/x.sh',
+        '-P {a:,b}/srv scripts/x.sh', '--source-path={a:,b}/srv scripts/x.sh', '-P {a:,b}/.. scripts/x.sh',
+        '-P{a:,b}/srv scripts/x.sh', '-P {scripts:,scripts}/../x scripts/x.sh',
     ].map((word) => [`shellcheck ${word}`, OUTSIDE_CHECKER]),
     ['shellcheck - < /tmp/x', OUTSIDE_CHECKER],
     ['shellcheck - < ../x', OUTSIDE_CHECKER],

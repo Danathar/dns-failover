@@ -750,8 +750,9 @@ const SHELLCHECK_FLAG_LETTERS = /^[axV]*/;
 /**
  * The parts of one shellcheck word that could name a file or folder it reads.
  * `-P`/`--source-path` take a colon-separated list of folders, so every value
- * is split at `:` and each part is vetted (`-P scripts:/srv`). A file name with
- * a colon in it is over-refused only when one part leaves the checkout.
+ * is split at `:` and each part is vetted (`-P scripts:/srv`); checkCheckerOutside
+ * does that split after brace expansion, since `{a:,b}/srv` is `a:/srv` in bash.
+ * A file name with a colon in it is over-refused only when one part leaves the checkout.
  */
 function checkerPaths(word) {
     if (word === '-' || word === '--') return [];
@@ -761,7 +762,7 @@ function checkerPaths(word) {
         const rest = word.slice(1).replace(SHELLCHECK_FLAG_LETTERS, '');
         values = rest.length > 1 ? [rest.slice(1)] : [];
     } else values = [word];
-    return values.flatMap((value) => (value.includes(':') ? [value, ...value.split(':')] : [value]));
+    return values;
 }
 
 /**
@@ -783,7 +784,8 @@ function checkCheckerOutside(what, args, stdinFrom, state) {
         spend();
         const forms = braceForms(word);
         if (forms === null) return block(`Blocked: \`${what} ${word}\` has more brace forms than this hook reads.`);
-        if (forms.some((form) => leavesProject(form, dir, away))) {
+        const parts = forms.flatMap((form) => (form.includes(':') ? [form, ...form.split(':')] : [form]));
+        if (parts.some((part) => leavesProject(part, dir, away))) {
             return block(
                 `Blocked: \`${what}\` reading \`${word}\`, a path outside the checkout or one read from a folder ` +
                     `this hook cannot place inside it; ${what} prints lines of the files it reads, and a file outside ` +
