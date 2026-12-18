@@ -794,7 +794,10 @@ function checkCheckerOutside(what, args, stdinFrom, state) {
         const dashes = afterDashes || forms.includes('--');
         for (const form of forms) {
             for (const value of checkerPaths(form)) words.push({ arg, value });
-            if (dashes && form !== '--') words.push({ arg, value: form });
+            // A bare option never leaves the checkout, so reading every form as a path too only
+            // refuses more. It covers an option's value given as the next word, whatever it starts
+            // with (`-P --/../..` takes `--/../..` as the folder).
+            if (form !== '--' && (dashes || form.startsWith('-'))) words.push({ arg, value: form });
         }
         afterDashes = dashes;
     }

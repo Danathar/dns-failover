@@ -2422,6 +2422,9 @@ const checkerSecretBlocked = [
         // after `--` every word is a file, also one that starts with `-`
         '-- --d/../../x', '-- scripts/x.sh -P/../x', '-- {--d/../../x,scripts/x.sh}', '{--,x} --d/../../x',
         '{-P/tmp,--} scripts/x.sh', 'scripts/x.sh -- --rcfile=/tmp/rc',
+        // an option's value given as the next word is read whatever it starts with
+        '-P --/../.. scripts/x.sh', '--rcfile --/../../etc/x scripts/x.sh', '--source-path --/../.. scripts/x.sh',
+        '-x -P {--/../..,x} scripts/x.sh',
     ].map((word) => [`shellcheck ${word}`, OUTSIDE_CHECKER]),
     ['shellcheck - < /tmp/x', OUTSIDE_CHECKER],
     ['shellcheck - < ../x', OUTSIDE_CHECKER],
