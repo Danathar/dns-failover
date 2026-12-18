@@ -105,7 +105,8 @@ The host rule and the tools around it:
   token. shellcheck is also refused a plain file outside the checkout, whatever
   its name (`~/.pypirc`, `/etc/x`, `../x`, `$HOME/x`): every operand, option
   value and `<` stdin file must stay inside the checkout, read from the folder
-  the shell is in, since no list of secret names is complete. A test reads `.claude/settings.json` and refuses every pre-approved
+  the shell is in, since no list of secret names is complete. Braces are expanded before options are told from operands (`{-P/tmp,x}` is an
+  option and an operand), and every word after `--` is read as a file. A test reads `.claude/settings.json` and refuses every pre-approved
   `Bash(PREFIX:*)` rule on each secret file shape, unless the rule is listed as
   printing no file content.
 - `gh` writes that do not name `Danathar/dns-failover` (section 6), including

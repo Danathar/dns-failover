@@ -752,6 +752,8 @@ const SHELLCHECK_FLAG_LETTERS = /^[axV]*/;
  * `-P`/`--source-path` take a colon-separated list of folders, so every value
  * is split at `:` and each part is vetted (`-P scripts:/srv`); checkCheckerOutside
  * does that split after brace expansion, since `{a:,b}/srv` is `a:/srv` in bash.
+ * The word must already be one bash word, after brace expansion: `{-P/tmp,x}`
+ * is the option `-P/tmp` and the operand `x`.
  * A file name with a colon in it is over-refused only when one part leaves the checkout.
  */
 function checkerPaths(word) {
@@ -778,11 +780,28 @@ function checkerPaths(word) {
 function checkCheckerOutside(what, args, stdinFrom, state) {
     const dir = cwdOf(state);
     const away = !cwdInProject(state);
-    const words = args.flatMap(checkerPaths);
-    if (stdinFrom !== undefined) words.push(stdinFrom);
-    for (const word of words) {
+    // Bash expands braces before shellcheck sees the words, so each form is a word of
+    // its own (`{-P/tmp,x}` is an option and an operand); split options from operands after that.
+    const words = [];
+    let afterDashes = false;
+    for (const arg of args) {
         spend();
-        const forms = braceForms(word);
+        const forms = braceForms(arg);
+        if (forms === null) return block(`Blocked: \`${what} ${arg}\` has more brace forms than this hook reads.`);
+        // After `--` shellcheck reads every word as a file, whatever it starts with. The order
+        // of the forms of one word is not the order bash gives them, so a word with a `--` form
+        // is read both ways; reading a word as an option and as an operand only refuses more.
+        const dashes = afterDashes || forms.includes('--');
+        for (const form of forms) {
+            for (const value of checkerPaths(form)) words.push({ arg, value });
+            if (dashes && form !== '--') words.push({ arg, value: form });
+        }
+        afterDashes = dashes;
+    }
+    if (stdinFrom !== undefined) words.push({ arg: stdinFrom, value: stdinFrom });
+    for (const { arg: word, value } of words) {
+        spend();
+        const forms = braceForms(value);
         if (forms === null) return block(`Blocked: \`${what} ${word}\` has more brace forms than this hook reads.`);
         const parts = forms.flatMap((form) => (form.includes(':') ? [form, ...form.split(':')] : [form]));
         if (parts.some((part) => leavesProject(part, dir, away))) {

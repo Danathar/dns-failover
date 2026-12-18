@@ -2416,6 +2416,12 @@ const checkerSecretBlocked = [
         '-x -P scripts:/srv scripts/x.sh', '-P scripts:../x scripts/x.sh', '--source-path=scripts:/srv scripts/x.sh',
         '-P {a:,b}/srv scripts/x.sh', '--source-path={a:,b}/srv scripts/x.sh', '-P {a:,b}/.. scripts/x.sh',
         '-P{a:,b}/srv scripts/x.sh', '-P {scripts:,scripts}/../x scripts/x.sh',
+        // an option made by brace expansion is still an option
+        '-x {-P/tmp,scripts/x.sh}', '{--rcfile=/tmp/rc,scripts/x.sh}', '-x -{P/tmp,x} scripts/x.sh',
+        '{-P,x} /tmp scripts/x.sh', '{-xP../x,scripts/x.sh}', '{--source-path=/srv,scripts/x.sh}',
+        // after `--` every word is a file, also one that starts with `-`
+        '-- --d/../../x', '-- scripts/x.sh -P/../x', '-- {--d/../../x,scripts/x.sh}', '{--,x} --d/../../x',
+        '{-P/tmp,--} scripts/x.sh', 'scripts/x.sh -- --rcfile=/tmp/rc',
     ].map((word) => [`shellcheck ${word}`, OUTSIDE_CHECKER]),
     ['shellcheck - < /tmp/x', OUTSIDE_CHECKER],
     ['shellcheck - < ../x', OUTSIDE_CHECKER],
@@ -2472,6 +2478,9 @@ const checkerSecretAllowed = [
     'cd tests && shellcheck ../scripts/x.sh',
     'shellcheck -e SC2086 -f gcc -s bash -S warning -o all -P SCRIPTDIR -x scripts/x.sh',
     'shellcheck --source-path=tests -C never scripts/x.sh',
+    'shellcheck -x {scripts/x.sh,tests/e2e/run.sh}',
+    'shellcheck {-x,-a} scripts/x.sh',
+    'shellcheck -- scripts/x.sh -x.sh',
 ];
 
 // Redirections that reach git (#272): written on git itself, after a group
