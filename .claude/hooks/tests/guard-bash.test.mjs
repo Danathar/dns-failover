@@ -2430,6 +2430,17 @@ const checkerSecretBlocked = [
     ['shellcheck - < ../x', OUTSIDE_CHECKER],
     ['cd /tmp && shellcheck x.sh', OUTSIDE_CHECKER],
     ['timeout 5 shellcheck ~/.pypirc', OUTSIDE_CHECKER],
+    // `bash -n` prints the line it cannot parse, so the same location rule
+    // holds (shared corpus checker-bash-n-outside-* rows)
+    ...['~/.pypirc', '/tmp/x', '../x', 'tests/../../x', '/etc/passwd', 'scripts/x.sh ../x'].flatMap((word) => [
+        [`bash -n ${word}`, OUTSIDE_CHECKER],
+        [`sh -n ${word}`, OUTSIDE_CHECKER],
+    ]),
+    ['bash -n < ../x', OUTSIDE_CHECKER],
+    ['bash -n < /tmp/x', OUTSIDE_CHECKER],
+    ['cd /tmp && bash -n x.sh', OUTSIDE_CHECKER],
+    // bash -n refuses a word holding $ before the location rule reads it
+    ['bash -n "$HOME/x"', 'only parses a script'],
     // bash expands $HOME before shellcheck reads the word
     ['shellcheck "$HOME/x"', 'expands before shellcheck reads it'],
 ];

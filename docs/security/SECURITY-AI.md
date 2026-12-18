@@ -102,7 +102,7 @@ The host rule and the tools around it:
   an operand, an option's `=VALUE` or a `<` stdin file that names a file that
   can hold secrets (the `git diff` list below). shellcheck quotes the lines it
   flags and `bash -n` prints the line it cannot parse, so either can show a
-  token. shellcheck is also refused a plain file outside the checkout, whatever
+  token. shellcheck and `bash -n` are also refused a plain file outside the checkout, whatever
   its name (`~/.pypirc`, `/etc/x`, `../x`, `$HOME/x`): every operand, option
   value and `<` stdin file must stay inside the checkout, read from the folder
   the shell is in, since no list of secret names is complete. Braces are expanded before options are told from operands (`{-P/tmp,x}` is an
