@@ -102,7 +102,11 @@ The host rule and the tools around it:
   an operand, an option's `=VALUE` or a `<` stdin file that names a file that
   can hold secrets (the `git diff` list below). shellcheck quotes the lines it
   flags and `bash -n` prints the line it cannot parse, so either can show a
-  token. A test reads `.claude/settings.json` and refuses every pre-approved
+  token. shellcheck is also refused a plain file outside the checkout, whatever
+  its name (`~/.pypirc`, `/etc/x`, `../x`, `$HOME/x`): every operand, option
+  value and `<` stdin file must stay inside the checkout, read from the folder
+  the shell is in, since no list of secret names is complete. Braces are expanded before options are told from operands (`{-P/tmp,x}` is an
+  option and an operand), and every word after `--` is read as a file. A test reads `.claude/settings.json` and refuses every pre-approved
   `Bash(PREFIX:*)` rule on each secret file shape, unless the rule is listed as
   printing no file content.
 - `gh` writes that do not name `Danathar/dns-failover` (section 6), including
@@ -154,7 +158,10 @@ Git commands that could run a program, or read or write a file:
   that is named gets past that setting.
 - **Configuration override:** `git -c` or `--config-env` naming a `safe.*` key
   such as `safe.bareRepository`, in any letter case, or a key that makes git run
-  a program, read other configuration or redirect a push.
+  a program (`diff.external`, `core.fsmonitor`, which `git diff` and
+  `git status` run before they compare the work tree, `core.pager`), read other
+  configuration or redirect a push. A `-c` after the subcommand (`git log -c`,
+  the combined-diff option) is not a configuration override.
 - **Environment:** a `GIT_*`, pager or editor variable such as
   `GIT_EXTERNAL_DIFF`, set in front of git, or named by `export`, `declare -x`
   or `typeset -x` earlier on the same command line. Commit identity, a few

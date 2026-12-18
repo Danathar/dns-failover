@@ -248,6 +248,8 @@ const allowed = [
     // Reading the script is not running it.
     'shellcheck monitor.py',
     'bash -n monitor.py',
+    // -c after the subcommand is git log's combined-diff option, not a config override
+    'git log -c -1',
     'bash -n tests/e2e/in-container.sh tests/unit/helpers.bash',
     'bash -n -- monitor.py',
     'bats tests/',
@@ -383,6 +385,15 @@ const blocked = [
     ['git -c diff.external=./x.sh diff HEAD~1', 'diff.external'],
     ['git -c core.pager=./x.sh log', 'core.pager'],
     ['git -c alias.l=!./x.sh l', 'alias.l'],
+    // program-valued keys from the shared refusal corpus: diff.external in any
+    // case, and core.fsmonitor, which git diff and git status run before they
+    // compare the work tree; --config-env takes the program from a variable
+    ['git -c diff.external=/tmp/evil diff', 'diff.external'],
+    ['git -c DIFF.EXTERNAL=/tmp/evil diff', 'DIFF.EXTERNAL'],
+    ['git -c core.fsmonitor=/tmp/evil diff', 'core.fsmonitor'],
+    ['git -c core.fsmonitor=/tmp/evil status', 'core.fsmonitor'],
+    ['git --config-env=core.fsmonitor=V diff', 'core.fsmonitor'],
+    ['git --config-env core.fsmonitor=V status', 'core.fsmonitor'],
     ['git --exec-path=/tmp/x log', '--exec-path'],
     ['GIT_EXTERNAL_DIFF=./x.sh git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
     ['env GIT_EXTERNAL_DIFF=./x.sh git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
@@ -2217,6 +2228,7 @@ const wrapperBlocked = [
 // The first table is the file it names, the second the way it leaves the
 // checkout, with names that are not secret so only the folder refuses.
 const SECRET = 'a file that can hold secrets';
+const OUTSIDE_CHECKER = 'a path outside the checkout';
 const OUTSIDE = 'a path outside the checkout';
 const diffBlocked = [
     ...[
@@ -2395,6 +2407,31 @@ const checkerSecretBlocked = [
     ['shellcheck ~/.config/git/credentials', SECRET],
     ['bash -n .config/git/credentials', SECRET],
     ['git diff -- README.md tests/git/credentials', SECRET],
+    // a file outside the checkout that no secret list names: shellcheck still
+    // quotes its lines, so only the location can refuse it (shared corpus
+    // checker-outside-* rows)
+    ...[
+        '~/.pypirc', '/tmp/x', '../x', '~/.ssh/keys/deploy.pub', '~/.ssh/id_ed25519.pub', '/etc/passwd',
+        'tests/../../x', '-P/tmp', '-xP ../x', '--rcfile=/tmp/rc', '--rcfile /tmp/rc', 'scripts/x.sh {a.sh,../b.sh}',
+        '-x -P scripts:/srv scripts/x.sh', '-P scripts:../x scripts/x.sh', '--source-path=scripts:/srv scripts/x.sh',
+        '-P {a:,b}/srv scripts/x.sh', '--source-path={a:,b}/srv scripts/x.sh', '-P {a:,b}/.. scripts/x.sh',
+        '-P{a:,b}/srv scripts/x.sh', '-P {scripts:,scripts}/../x scripts/x.sh',
+        // an option made by brace expansion is still an option
+        '-x {-P/tmp,scripts/x.sh}', '{--rcfile=/tmp/rc,scripts/x.sh}', '-x -{P/tmp,x} scripts/x.sh',
+        '{-P,x} /tmp scripts/x.sh', '{-xP../x,scripts/x.sh}', '{--source-path=/srv,scripts/x.sh}',
+        // after `--` every word is a file, also one that starts with `-`
+        '-- --d/../../x', '-- scripts/x.sh -P/../x', '-- {--d/../../x,scripts/x.sh}', '{--,x} --d/../../x',
+        '{-P/tmp,--} scripts/x.sh', 'scripts/x.sh -- --rcfile=/tmp/rc',
+        // an option's value given as the next word is read whatever it starts with
+        '-P --/../.. scripts/x.sh', '--rcfile --/../../etc/x scripts/x.sh', '--source-path --/../.. scripts/x.sh',
+        '-x -P {--/../..,x} scripts/x.sh',
+    ].map((word) => [`shellcheck ${word}`, OUTSIDE_CHECKER]),
+    ['shellcheck - < /tmp/x', OUTSIDE_CHECKER],
+    ['shellcheck - < ../x', OUTSIDE_CHECKER],
+    ['cd /tmp && shellcheck x.sh', OUTSIDE_CHECKER],
+    ['timeout 5 shellcheck ~/.pypirc', OUTSIDE_CHECKER],
+    // bash expands $HOME before shellcheck reads the word
+    ['shellcheck "$HOME/x"', 'expands before shellcheck reads it'],
 ];
 
 const checkerSecretAllowed = [
@@ -2409,8 +2446,8 @@ const checkerSecretAllowed = [
     // names that only look like secret files
     'shellcheck environment.sh key.sh id_rsa.pub.sh .envrc',
     'bash -n .envrc',
-    // a public key in a subfolder of .ssh/, and folders that only end in .ssh (#277)
-    'shellcheck ~/.ssh/keys/deploy.pub',
+    // a public key in a subfolder of .ssh/, and folders that only end in .ssh (#277);
+    // shellcheck on a key in the home folder is refused as outside the checkout
     'bash -n .ssh/work/deploy_key.pub',
     'shellcheck tests/fake.ssh/setup.sh',
     'bash -n tests/.sshd/run.sh',
@@ -2430,7 +2467,7 @@ const checkerSecretAllowed = [
     // only an option's =VALUE is split off; this is a file named x=.env
     'shellcheck x=.env',
     // public keys, and names that only share a part with a login file (#273)
-    'shellcheck ~/.ssh/id_ed25519.pub',
+    'shellcheck .ssh/id_ed25519.pub',
     'bash -n .ssh/deploy_key.pub',
     'shellcheck id_ed25519_sk.sh gh-hosts.yml.sh credentials.sh config.json.sh',
     'bash -n tests/hosts.yml tests/auth.json tests/credentials',
@@ -2438,6 +2475,15 @@ const checkerSecretAllowed = [
     // a login file's path only at the start of the name, not its end
     'shellcheck tests/gh/hosts.yml.sh tests/.aws/credentials.sh',
     'shellcheck tests/.kube/config.sh tests/.npmrc.sh tests/my.npmrc.sh',
+    // files inside the checkout, also climbing back in, and option values that name none
+    'shellcheck scripts/x.sh',
+    'shellcheck tests/../scripts/x.sh',
+    'cd tests && shellcheck ../scripts/x.sh',
+    'shellcheck -e SC2086 -f gcc -s bash -S warning -o all -P SCRIPTDIR -x scripts/x.sh',
+    'shellcheck --source-path=tests -C never scripts/x.sh',
+    'shellcheck -x {scripts/x.sh,tests/e2e/run.sh}',
+    'shellcheck {-x,-a} scripts/x.sh',
+    'shellcheck -- scripts/x.sh -x.sh',
 ];
 
 // Redirections that reach git (#272): written on git itself, after a group
