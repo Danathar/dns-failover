@@ -130,9 +130,9 @@ must refuse.
 | measure | reading | how it was read |
 |---|---|---|
 | Commits since the first | 173 since `1c5cf8d`; 8 touch the failover's own files, 59 the command filter | `git rev-list --count 1c5cf8d..origin/main -- <paths>` |
-| Last 30 days | 46 commits since 2026-11-18; 3 touch the failover's own files, 32 the command filter | `git rev-list --count --since=2026-11-18 origin/main -- <paths>` |
+| Last 30 days | 46 commits since 2026-11-18; 3 touch the failover's own files, 32 the command filter | `git rev-list --count --since=2026-11-18T00:00:00Z origin/main -- <paths>` |
 | CI on `main` | `ci.yml`, `coverage-gate.yml` and `policy-check.yml`: the last 5 push runs of each succeeded | `gh run list --repo Danathar/dns-failover --workflow <file> --branch main --limit 5 --json createdAt,conclusion` |
-| Nightly on `main` | `nightly-compliance.yml` failed on its last 4 scheduled runs (2026-12-16 to 2026-12-18) and on 2026-12-13; each time only the `Shared guard files` job, because this repository's copy of the shared refusal list was behind the one in `Danathar/atomic-image-builder` | the same `gh run list` with `--workflow nightly-compliance.yml`, then `gh run view <id> --repo Danathar/dns-failover --json jobs` |
+| Nightly on `main` | `nightly-compliance.yml` failed on its last 4 scheduled runs (2026-12-16 to 2026-12-18) and on 2026-12-13; each time only the `Shared guard files` job, because this repository's copy of the shared refusal list was behind the one in `Danathar/atomic-image-builder` (synced later the same day by #287) | the same `gh run list` with `--workflow nightly-compliance.yml`, then `gh run view <id> --repo Danathar/dns-failover --json jobs` |
 | Tests | 169 Python tests passed in the coverage gate; 98% of the 404 statements in the four product Python files are covered, floor 95; the shell installer is covered by the e2e test, not by this figure | the `Coverage gate` job log of the latest `coverage-gate.yml` run on `main` |
 | Hive | no longer paused: agent pull requests merge on the required checks plus the hive's AI reviewer (owner decision, 2026-11-23, recorded in the README) | [`README.md`](../README.md#maintained-with-hive-acmm-l6) |
 
@@ -141,9 +141,10 @@ right order, and the failover code is covered and quiet. The change flow is
 not following that order. About 70% of the last 30 days' commits maintained
 the command filter, about 7% touched the failover, and the nightly run goes
 red each time the canonical refusal list moves ahead of this copy. That is a
-cost of the standing decision to keep the list in sync (see
-[`AGENTS.md`](../AGENTS.md), "Owner's standing decisions"), not a defect; a
-later reading shows whether it keeps growing.
+cost of the `Shared guard files` job in
+[`nightly-compliance.yml`](../.github/workflows/nightly-compliance.yml), which
+fails whenever the lists differ, not a defect; a later reading shows whether it
+keeps growing.
 
 ## Keeping this page honest
 
