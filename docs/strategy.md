@@ -117,6 +117,35 @@ edit.
 | ACMM | 50 open `[ACMM L<n>]` issues (#1 to #50), one per missing criterion; #42 is a repository setting handled outside the slice pull requests | `gh issue list --repo Danathar/dns-failover --state open --limit 100` |
 | Hive | repository paused in Hive until this work lands and the ACMM evaluation is re-run | the Hive dashboard card; not recorded by this page afterwards |
 
+## Status on 2026-12-18
+
+Read on 2026-12-18 at `origin/main` = `2774946`. Left as it was read, like the
+2026-10-11 reading above; the next reading is a new dated section. "The
+failover's own files" below means the scripts, units and dnsmasq/Stubby
+configs at the repository root and the `tailscale-dns-failover/` folder; "the
+command filter" means `.claude/hooks/` and
+`tests/fixtures/gate-refusal-corpus.json`, the shared list of commands the hook
+must refuse.
+
+| measure | reading | how it was read |
+|---|---|---|
+| Commits since the first | 173 since `1c5cf8d`; 8 touch the failover's own files, 59 the command filter | `git rev-list --count 1c5cf8d..origin/main -- <paths>` |
+| Last 30 days | 46 commits since 2026-11-18; 3 touch the failover's own files, 32 the command filter | `git rev-list --count --since=2026-11-18 origin/main -- <paths>` |
+| CI on `main` | `ci.yml`, `coverage-gate.yml` and `policy-check.yml`: the last 5 push runs of each succeeded | `gh run list --repo Danathar/dns-failover --workflow <file> --branch main --limit 5 --json createdAt,conclusion` |
+| Nightly on `main` | `nightly-compliance.yml` failed on its last 4 scheduled runs (2026-12-16 to 2026-12-18) and on 2026-12-13; each time only the `Shared guard files` job, because this repository's copy of the shared refusal list was behind the one in `Danathar/atomic-image-builder` | the same `gh run list` with `--workflow nightly-compliance.yml`, then `gh run view <id> --repo Danathar/dns-failover --json jobs` |
+| Tests | 169 Python tests passed in the coverage gate; 98% of the 404 statements in the four product Python files are covered, floor 95; the shell installer is covered by the e2e test, not by this figure | the `Coverage gate` job log of the latest `coverage-gate.yml` run on `main` |
+| Hive | no longer paused: agent pull requests merge on the required checks plus the hive's AI reviewer (owner decision, 2026-11-23, recorded in the README) | [`README.md`](../README.md#maintained-with-hive-acmm-l6) |
+
+What the reading says: the product risks above are unchanged and still in the
+right order, and the failover code is covered and quiet. The change flow is
+not following that order. About 70% of the last 30 days' commits maintained
+the command filter, about 7% touched the failover, and the nightly run goes
+red each time the canonical refusal list moves ahead of this copy. That is a
+cost of keeping this copy in step with the canonical list, which the
+`Shared guard files` job in
+[`nightly-compliance.yml`](../.github/workflows/nightly-compliance.yml)
+enforces, not a defect; a later reading shows whether it keeps growing.
+
 ## Keeping this page honest
 
 Do not put a number here that a later commit can make false without dating it.
