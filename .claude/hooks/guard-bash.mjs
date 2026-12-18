@@ -63,9 +63,10 @@
 //     (below), unless `git -C` brings git back inside.
 //   - shellcheck, and a shell without -c (the pre-approved `bash -n`), with an
 //     operand, an option's =VALUE or a `<` stdin file naming one of the same
-//     secret files: they print lines of the files they read. shellcheck is
-//     also refused any such word outside the checkout (`~/.pypirc`, `/tmp/x`,
-//     `../x`), since no list of secret names is complete.
+//     secret files: they print lines of the files they read. shellcheck and
+//     `bash -n` are also refused any such word outside the checkout
+//     (`~/.pypirc`, `/tmp/x`, `../x`, `<../x`), since no list of secret names
+//     is complete.
 //   - a redirection that writes a path on git (`git diff HEAD >.env`
 //     truncates the file before git runs), and an input redirection on git
 //     from a file outside the checkout, a word bash rewrites, a descriptor
@@ -775,7 +776,8 @@ function checkerPaths(word) {
  * value of the option before it is read, an option's attached value, and a
  * `<` stdin file) must stay inside the checkout, read from the folder the
  * shell is in. A value such as `-s bash` or `-e SC2086` is read as a path
- * too, which can only over-refuse.
+ * too, which can only over-refuse. `bash -n` prints the line it cannot parse,
+ * so its words go through the same rule.
  */
 function checkCheckerOutside(what, args, stdinFrom, state) {
     const dir = cwdOf(state);
@@ -2621,6 +2623,15 @@ function checkSegment(words, state) {
         if (secret) return secret;
         // `bash -n file` only parses the file; any other shell invocation runs it.
         const syntaxOnly = args.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a));
+        // `bash -n` prints the line it cannot parse, so a file outside the
+        // checkout that no secret list names (`~/.pypirc`, `/tmp/x`, `../x`,
+        // `<../x`) shows its lines as shellcheck's would: the same location
+        // rule holds. A positional parameter after the script, or an option
+        // value such as `-o posix`, is read as a path too; that only refuses more.
+        if (syntaxOnly) {
+            const outside = checkCheckerOutside(cmd, args, stdinFrom, here);
+            if (outside) return outside;
+        }
         const target = args.find(isProtected);
         if (!syntaxOnly && target !== undefined) return blockProtected(`\`${cmd} ${target}\``);
         // No script operand: the shell reads its program from stdin
