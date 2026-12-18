@@ -141,9 +141,10 @@ right order, and the failover code is covered and quiet. The change flow is
 not following that order. About 70% of the last 30 days' commits maintained
 the command filter, about 7% touched the failover, and the nightly run goes
 red each time the canonical refusal list moves ahead of this copy. That is a
-cost of the standing decision to keep the list in sync (see
-[`AGENTS.md`](../AGENTS.md), "Owner's standing decisions"), not a defect; a
-later reading shows whether it keeps growing.
+cost of keeping this copy in step with the canonical list, which the
+`Shared guard files` job in
+[`nightly-compliance.yml`](../.github/workflows/nightly-compliance.yml)
+enforces, not a defect; a later reading shows whether it keeps growing.
 
 ## Keeping this page honest
 
