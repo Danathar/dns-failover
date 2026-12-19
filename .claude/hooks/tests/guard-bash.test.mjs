@@ -2700,6 +2700,13 @@ const redirectBlocked = [
     ['cat x.sh | source /dev/stdin', 'that this hook cannot read'],
     ['source /dev/fd/3 <<<"echo hi"', 'that this hook cannot read'],
     ['source /dev/stdin <<<"$X"', 'that this hook cannot read'],
+    // a here-string or heredoc on another descriptor, or a second one, hides what fd 0 reads
+    ['echo "git diff HEAD >.env" | source /dev/stdin 3<<<"echo hi"', 'that this hook cannot read'],
+    ['echo "git diff HEAD >.env" | source /dev/stdin 3<<EOF\necho hi\nEOF', 'that this hook cannot read'],
+    ['cat x.sh | . /dev/fd/0 4<<<"echo hi"', 'that this hook cannot read'],
+    ['source /dev/stdin <<<"git diff HEAD >.env" 3<<<"echo hi"', 'that this hook cannot read'],
+    ['source /dev/stdin {v}<<<"echo hi"', 'Sourcing {v}'],
+    ['source /dev/stdin <<<"echo hi" <<<"git diff HEAD >.env"', 'that this hook cannot read'],
     ['echo `cat x.sh` | source /dev/stdin', 'that this hook cannot read'],
     ["printf 'git diff HEAD >.env' | source /dev/stdin", 'that this hook cannot read'],
     ["echo -e 'git diff HEAD \\x3e.env' | source /dev/stdin", 'that this hook cannot read'],

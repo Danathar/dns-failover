@@ -2716,7 +2716,7 @@ function checkSegment(words, state) {
         // operand counts; later words are the script's arguments.
         const file = args[0] === '--' ? args[1] : args[0];
         if (file === undefined || !STDIN_OPERAND.test(file)) return null;
-        const text = sourcedStdinText(file, words);
+        const text = sourcedStdinText(file, words, state.line);
         if (text === undefined) return blockUnreadableSourcedStdin(`${cmd} ${args.join(' ')}`);
         const inner = checkCommand(text, nested());
         if (inner) return inner;
@@ -3073,6 +3073,9 @@ function evalRedirectRefusal(outs, stdinFrom, what = 'an eval') {
  */
 const STDIN_OPERAND = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/self\/fd\/\d+)$/;
 
+/** A here-string or heredoc written on a descriptor other than 0: `3<<<x`, `4<<EOF`, `{v}<<<x`. */
+const OTHER_FD_HERE = /[\d}]<</;
+
 /** The fd 0 spellings of STDIN_OPERAND: the only ones a here-string, heredoc or pipe feeds. */
 const STDIN_FD0 = /^\/(?:dev\/(?:stdin|fd\/0+)|proc\/self\/fd\/0+)$/;
 
@@ -3084,8 +3087,14 @@ const STDIN_FD0 = /^\/(?:dev\/(?:stdin|fd\/0+)|proc\/self\/fd\/0+)$/;
  * rewrite escapes), no input, or text holding `$` or a backtick (expanded
  * before it runs) is unreadable.
  */
-function sourcedStdinText(file, words) {
+function sourcedStdinText(file, words, line = '') {
     if (!STDIN_FD0.test(file) || words.stdinFrom !== undefined) return undefined;
+    // The reader keeps a segment's here-string or heredoc whatever descriptor it
+    // is written on, and only the last of several here-strings. `3<<<x`,
+    // `{v}<<<x` and a second `<<<` can hide the text fd 0 really reads, so a
+    // line with such a redirection is unreadable, as is one with a numbered or
+    // named descriptor before `<<` (a quoted `<<` refuses too: fail closed).
+    if (OTHER_FD_HERE.test(line) || (line.match(/<<</g) ?? []).length > 1 || (line.match(/(?<!<)<<(?!<)/g) ?? []).length > 1) return undefined;
     let text;
     const own = [words.heredocBody, words.hereString].filter((t) => t !== undefined);
     if (own.length) text = own.join('\n');
@@ -3578,6 +3587,8 @@ export function checkCommand(command, state = {}) {
     // segments around them, so this is decided first, as a fail-closed reading
     // that does not follow execution order.
     const segments = tokenize(command);
+    // The line as written, for a rule the reader's words cannot settle (see sourcedStdinText()).
+    state.line = command;
     if (segments.some(untrackedDirectoryChange)) state.cwd = null;
     // Kept on the state, so a substitution or eval string on this line inherits it.
     if (mentionsCdpath(command, segments)) state.cdpath = true;
