@@ -15,7 +15,7 @@ Full rules: [AGENTS.md](../AGENTS.md). Essentials:
 - Never add real ControlD profile IDs, addresses, hostnames, tailnet names or
   credentials anywhere.
 - Python 3.11+ stdlib only; new code must pass `ruff check .`, and shell code
-  `git ls-files '*.sh' | xargs shellcheck`.
+  `shellcheck install-dns-failover.sh tailscale-dns-failover/install.sh tests/e2e/*.sh`.
 - Add/update a test for each behaviour change; keep README accurate.
 - Conventional Commits. Any `gh` write command needs `--repo Danathar/dns-failover`.
 - Licence is GPL-3.0-or-later.
