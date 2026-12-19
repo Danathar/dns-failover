@@ -895,6 +895,22 @@ const SETS_NAMED_VARIABLE = new Set([
 ]);
 
 /**
+ * The operand of a variable-setting builtin whose variable name comes from an
+ * expansion (`n=SHELLCHECK_OPTS; export "$n=-a"`), or undefined. The name part
+ * is the operand up to its first `=`; `$` or a backtick in it hides which
+ * variable is set, so it is refused as a possible SHELLCHECK_OPTS. Options
+ * (`-r`) are skipped; `for` and `select` name their variable in the first
+ * operand only, and `wait` names one only after -p.
+ */
+function namedByExpansion(run) {
+    const [builtin, ...operands] = run;
+    let names = operands.filter((x) => !x.startsWith('-'));
+    if (builtin === 'for' || builtin === 'select') names = names.slice(0, 1);
+    else if (builtin === 'wait') names = operands.includes('-p') ? names : [];
+    return names.find((x) => /[$`]/.test(x.split('=')[0]));
+}
+
+/**
  * The refusal for SHELLCHECK_OPTS set anywhere but in front of shellcheck,
  * or null. A word that only quotes the assignment (`echo SHELLCHECK_OPTS=-a`)
  * is refused too, which can only refuse more; search for the bare name.
@@ -906,7 +922,8 @@ function shellcheckOptsRefusal(segments) {
         if (run.length > 0 && basename(run[0]) === 'shellcheck') continue;
         // printf sets a variable only through -v; any other printf prints its words.
         const setter = run.length > 0 && SETS_NAMED_VARIABLE.has(run[0]) && (run[0] !== 'printf' || run.some((x) => x.startsWith('-v')));
-        const word = words.find((x) => SHELLCHECK_OPTS_ASSIGNMENT.test(x) || (setter && x.includes('SHELLCHECK_OPTS')));
+        const word = words.find((x) => SHELLCHECK_OPTS_ASSIGNMENT.test(x) || (setter && x.includes('SHELLCHECK_OPTS'))) ??
+            (setter ? namedByExpansion(run) : undefined);
         if (word !== undefined) {
             return block(
                 `Blocked: \`${word}\` sets SHELLCHECK_OPTS, whose words shellcheck adds to its own arguments, so ` +

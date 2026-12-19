@@ -2473,6 +2473,9 @@ const checkerSecretBlocked = [
     ['declare -x SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
     ['read -r SHELLCHECK_OPTS <<<-a', SETS_SHELLCHECK_OPTS],
     ['printf -v SHELLCHECK_OPTS %s -a', SETS_SHELLCHECK_OPTS],
+    ['n=SHELLCHECK_OPTS; export "$n=-a"; shellcheck scripts/x.sh', SETS_SHELLCHECK_OPTS],
+    ['export "${n}=-a"', SETS_SHELLCHECK_OPTS],
+    ['declare -x `echo X`=-a', SETS_SHELLCHECK_OPTS],
     ['env SHELLCHECK_OPTS=-a bash -n scripts/x.sh', SETS_SHELLCHECK_OPTS],
     // xargs adds operands read at run time, which no rule here sees
     ["xargs shellcheck <<<'../x'", 'xargs shellcheck'],
