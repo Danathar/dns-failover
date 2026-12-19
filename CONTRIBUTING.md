@@ -33,7 +33,7 @@ end-to-end test; Node 22 for the repo-meta scripts and hook tests.
 ```bash
 python3 -m pytest
 ruff check .
-git ls-files '*.sh' | xargs shellcheck
+shellcheck install-dns-failover.sh tailscale-dns-failover/install.sh tests/e2e/*.sh
 node scripts/check-policies.mjs
 ```
 

@@ -80,7 +80,7 @@ Run from the repo root:
 ```bash
 python3 -m pytest                  # tests/unit/ and tailscale-dns-failover/test_monitor.py
 ruff check .                       # lint, config in pyproject.toml
-git ls-files '*.sh' | xargs shellcheck   # config in .shellcheckrc
+shellcheck install-dns-failover.sh tailscale-dns-failover/install.sh tests/e2e/*.sh   # config in .shellcheckrc; CI lints every tracked .sh
 tests/e2e/run.sh                   # throwaway podman/docker container
 python3 -m coverage run -m pytest && python3 -m coverage report   # floor: fail_under in pyproject.toml
 node --test 'scripts/tests/*.test.mjs'         # repo-meta script tests

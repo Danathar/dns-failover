@@ -16,7 +16,7 @@
 
 - [ ] `python3 -m pytest`
 - [ ] `ruff check .`
-- [ ] `git ls-files '*.sh' | xargs shellcheck`
+- [ ] `shellcheck install-dns-failover.sh tailscale-dns-failover/install.sh tests/e2e/*.sh`
 - [ ] `tests/e2e/run.sh` (required if an installer, unit file or dnsmasq/Stubby config changed)
 - [ ] `python3 -m coverage run -m pytest && python3 -m coverage report` (if product code changed)
 - [ ] `node scripts/check-policies.mjs` (if agent docs, policies or workflows changed)

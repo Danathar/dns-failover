@@ -10,7 +10,7 @@ From the repo root (use absolute paths or `git -C`, not `cd`):
 ```bash
 python3 -m pytest
 ruff check .
-git ls-files '*.sh' | xargs shellcheck
+shellcheck install-dns-failover.sh tailscale-dns-failover/install.sh tests/e2e/*.sh
 ```
 
 Also, when relevant:
