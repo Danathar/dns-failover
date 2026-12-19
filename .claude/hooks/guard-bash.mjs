@@ -2712,8 +2712,10 @@ function checkSegment(words, state) {
         // this shell as eval runs its text, so that text is read the same way.
         // Text this hook cannot read (a file, a pipe that is not a literal
         // payload, the session's own stdin) is refused (#291).
-        if (!args.some(isStdinOperand)) return null;
-        const text = sourcedStdinText(words, args.filter(isStdinOperand));
+        // Only the file operand is opened; later words are the script's arguments.
+        const file = args[0] === '--' ? args.slice(1, 2) : args[0]?.startsWith('-') ? args : args.slice(0, 1);
+        if (!file.some(isStdinOperand)) return null;
+        const text = sourcedStdinText(words, file.filter(isStdinOperand));
         if (text === undefined) return blockUnreadableSourcedStdin(`${cmd} ${args.join(' ')}`);
         const inner = checkCommand(text, nested());
         if (inner) return inner;
@@ -3072,13 +3074,16 @@ const STDIN_PATH = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/(?:self|thread-self|\d+)\
  * Whether a source operand can name stdin or an open descriptor. bash opens
  * the path after the kernel folds `.`, `..` and repeated slashes, so
  * `/dev/./stdin`, `//dev/stdin` and `/dev/../dev/stdin` are the same file:
- * the operand is normalised before STDIN_PATH sees it. A relative operand
- * cannot be resolved here (`cd /dev && source stdin`), so one that ends in
- * `stdin` or `fd/N` is treated as stdin and refused as unreadable text.
+ * the operand is normalised before STDIN_PATH sees it. Only the kernel
+ * follows a link such as /proc/self/root, thread-self/root or <pid>/root back
+ * to `/`, and a relative operand cannot be resolved here either
+ * (`cd /dev && source stdin`), so any operand that ends in `stdin` or `fd/N`
+ * is treated as stdin and refused as unreadable text unless it is a plain
+ * spelling of fd 0.
  */
 function isStdinOperand(a) {
     const n = posix.normalize(a);
-    return STDIN_PATH.test(n) || (!n.startsWith('/') && /(?:^|\/)(?:stdin|fd\/\d+)$/.test(n));
+    return STDIN_PATH.test(n) || /(?:^|\/)(?:stdin|fd\/\d+)$/.test(n);
 }
 
 /**

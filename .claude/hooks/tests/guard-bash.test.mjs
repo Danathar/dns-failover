@@ -2720,6 +2720,10 @@ const redirectBlocked = [
     ['cd /dev && source stdin <<<"echo hi"', 'that this hook cannot read'],
     ['cd /proc/self && . fd/0 <<<"echo hi"', 'that this hook cannot read'],
     ['source /dev/./fd/3 <<<"echo hi"', 'that this hook cannot read'],
+    ['source /proc/self/root/dev/stdin <<<"git diff HEAD >.env"', 'that this hook cannot read'],
+    ['source /proc/thread-self/root/dev/stdin <<<"git diff HEAD >.env"', 'that this hook cannot read'],
+    ['source /proc/1/root/dev/fd/0 <<<"git diff HEAD >.env"', 'that this hook cannot read'],
+    ['source -- /proc/self/root/dev/stdin <<<"git diff HEAD >.env"', 'that this hook cannot read'],
     ['source /dev/stdin <<\'EOF\'\necho $HOME\nEOF', 'even inside quotes'],
     ['source /proc/self/fd/0', 'that this hook cannot read'],
     // the whole reason, not only its opening words
@@ -2789,6 +2793,8 @@ const redirectAllowed = [
     'source /dev/stdin <<<"echo hi"',
     'echo "git log -1" | source /dev/stdin',
     'cat <<EOF | source /dev/stdin\necho hi\nEOF',
+    'source ./x.sh stdin',
+    'source ./x.sh /dev/stdin',
 ];
 
 for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed, ...redirectAllowed]) {

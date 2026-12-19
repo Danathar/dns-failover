@@ -273,7 +273,9 @@ How the hook finds the command to check:
   `unshare` or `find -exec` to the command it runs, and into `eval` and `sh -c`
   strings. A `source` or `.` of stdin or an open descriptor (`/dev/stdin`,
   `/dev/fd/N`, `/proc/self/fd/N`, in any spelling such as `/dev/./stdin` or
-  `//dev/stdin`; a relative operand ending in `stdin` or `fd/N` counts too) runs its here-string, heredoc or literal
+  `//dev/stdin`; any operand ending in `stdin` or `fd/N`, such as a relative one or one through
+  `/proc/self/root`, counts too and is refused as unreadable unless it is a plain fd 0 spelling; only the
+  file operand counts, not the script's arguments) runs its here-string, heredoc or literal
   piped text in this shell, so that text is read as an `eval` string is
   (`source /dev/stdin <<<'git diff HEAD >.env'`); one whose text the hook
   cannot read (a `<` file, any other pipe, no input on the line, or text with a
