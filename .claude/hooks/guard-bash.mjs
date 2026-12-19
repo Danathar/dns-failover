@@ -92,7 +92,8 @@
 //     runs git or calls such a function (`eval git diff HEAD >.env`, `eval f
 //     >.env`), which bash opens before eval runs the text, and a group that
 //     holds such an eval counts as a group that holds git
-//     (`{ eval git diff HEAD; } >.env`); and several input redirections on one piece
+//     (`{ eval git diff HEAD; } >.env`); the same redirection on a `source
+//     /dev/stdin` whose text runs git (#291); and several input redirections on one piece
 //     of a line that runs git or an exec, when any of them is unsafe
 //     (`git log --stdin <.env 3<revs.txt`).
 //   - `git log` and `git show` from a shell or wrapper that has left the
@@ -224,7 +225,10 @@
 // Read-only gh commands (view, list, status, diff, checks, api GET, ...) are
 // always allowed. The command is split into segments on && || ; | & newlines,
 // subshells and command substitutions; shell -c, eval, watch and
-// `flock FILE -c` strings are analysed recursively. Quoted text is data, so a quoted "sudo" or script name inside
+// `flock FILE -c` strings are analysed recursively, and so is the text a
+// `source`/`.` of /dev/stdin, /dev/fd/N or /proc/self/fd/N reads from a
+// here-string, heredoc, `cat` of one or plain `echo` (text it cannot read is
+// refused; other spellings of those paths are obfuscation, out of scope). Quoted text is data, so a quoted "sudo" or script name inside
 // an `echo` or a read-only command is fine.
 
 import { basename, dirname, join, isAbsolute, resolve } from 'node:path';
@@ -2705,7 +2709,22 @@ function checkSegment(words, state) {
     if (isChecker(w[0])) return checkUpstreamCheck(args, env, `Running ${w[0]}`);
     if (isProtected(w[0])) return blockProtected(`Running ${w[0]}`);
     if (cmd === 'source' || cmd === '.') {
-        return args.some(isProtected) ? blockProtected(`Sourcing ${args.find(isProtected)}`) : null;
+        if (args.some(isProtected)) return blockProtected(`Sourcing ${args.find(isProtected)}`);
+        // `source /dev/stdin <<<'git diff HEAD >.env'` runs the here-string in
+        // this shell as eval runs its text, so that text is read the same way,
+        // and text this hook cannot read is refused (#291). Only the file
+        // operand counts; later words are the script's arguments.
+        const file = args[0] === '--' ? args[1] : args[0];
+        if (file === undefined || !STDIN_OPERAND.test(file)) return null;
+        const text = sourcedStdinText(file, words, state.line);
+        if (text === undefined) return blockUnreadableSourcedStdin(`${cmd} ${args.join(' ')}`);
+        // Its cd or pushd runs in this shell, but nested() gives the text a
+        // child state, so the outer line would still read the old folder: the
+        // folder is unknown from here on, as after `eval 'cd DIR'`.
+        if (tokenize(text).some(changesDirectory)) state.cwd = null;
+        const inner = checkCommand(text, nested());
+        if (inner) return inner;
+        return holdsGit(text, state.gitFunctions) ? evalRedirectRefusal(words.outs, stdinFrom, 'a source') : null;
     }
     if (cmd === 'find') return checkFindExec(args, here);
     if (cmd === 'shellcheck') {
@@ -3031,22 +3050,81 @@ function holdsGit(text, calls, depth = 0) {
  * >.env` truncates the file, `eval 'git log --stdin' <.env` prints its first
  * line, and `f() { git diff HEAD; }; eval f >.env` does the same through f.
  */
-function evalRedirectRefusal(outs, stdinFrom) {
+function evalRedirectRefusal(outs, stdinFrom, what = 'an eval') {
     const written = (outs ?? []).find(writesPath);
     if (written !== undefined) {
         return block(
-            `Blocked: \`>${written}\` is written on an eval whose text runs git, and bash opens it for writing ` +
-                `before eval runs the text, so the file is truncated before git starts (\`eval git diff HEAD >.env\`). ${WRITE_ADVICE}`
+            `Blocked: \`>${written}\` is written on ${what} whose text runs git, and bash opens it for writing ` +
+                `before the text runs, so the file is truncated before git starts (\`eval git diff HEAD >.env\`). ${WRITE_ADVICE}`
         );
     }
     if (stdinFrom !== undefined && (unsafeInputTarget(stdinFrom) || DUP_FD.test(stdinFrom))) {
         return block(
-            `Blocked: \`<${stdinFrom}\` is written on an eval whose text runs git, and every command the text runs ` +
+            `Blocked: \`<${stdinFrom}\` is written on ${what} whose text runs git, and every command the text runs ` +
                 "reads that input, so git log --stdin prints its lines (`eval 'git log --stdin' <.env`). " +
                 READ_ADVICE
         );
     }
     return null;
+}
+
+/**
+ * A source/`.` operand naming stdin or another open descriptor in its
+ * ordinary spelling: /dev/stdin, /dev/fd/N, /proc/self/fd/N (#291). Other
+ * spellings of the same file (`/dev/./stdin`, `//dev/stdin`,
+ * `/proc/self/root/dev/stdin`, `<(...)`, a name built from a variable or
+ * braces) take deliberate obfuscation and stay out of scope, as the header says.
+ */
+const STDIN_OPERAND = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/self\/fd\/\d+)$/;
+
+/** A here-string or heredoc written on a descriptor other than 0: `3<<<x`, `4<<EOF`, `{v}<<<x`. */
+const OTHER_FD_HERE = /[\d}]<</;
+
+/** The fd 0 spellings of STDIN_OPERAND: the only ones a here-string, heredoc or pipe feeds. */
+const STDIN_FD0 = /^\/(?:dev\/(?:stdin|fd\/0+)|proc\/self\/fd\/0+)$/;
+
+/**
+ * The text a source of stdin runs, or undefined when this hook cannot read
+ * it: the segment's own here-string or heredoc, else the text piped in by a
+ * `cat` of a heredoc or here-string or by a plain `echo` (no options but -n).
+ * A `<file`, another descriptor, any other producer (printf and `echo -e`
+ * rewrite escapes), no input, or text holding `$` or a backtick (expanded
+ * before it runs) is unreadable.
+ */
+function sourcedStdinText(file, words, line = '') {
+    if (!STDIN_FD0.test(file) || words.stdinFrom !== undefined) return undefined;
+    // The reader keeps a segment's here-string or heredoc whatever descriptor it
+    // is written on, and only the last of several here-strings. `3<<<x`,
+    // `{v}<<<x` and a second `<<<` can hide the text fd 0 really reads, so a
+    // line with such a redirection is unreadable, as is one with a numbered or
+    // named descriptor before `<<` (a quoted `<<` refuses too: fail closed).
+    if (OTHER_FD_HERE.test(line) || (line.match(/<<</g) ?? []).length > 1 || (line.match(/(?<!<)<<(?!<)/g) ?? []).length > 1) return undefined;
+    let text;
+    const own = [words.heredocBody, words.hereString].filter((t) => t !== undefined);
+    if (own.length) text = own.join('\n');
+    else if (words.pipedFrom && !words.pipedFrom.pipedFrom) text = pipedLiteral(words.pipedFrom);
+    return text !== undefined && !/[$`]/.test(text) ? text : undefined;
+}
+
+/** The text `cat <<EOF`, `cat <<<'...'` or a plain `echo` writes, or undefined for any other producer. */
+function pipedLiteral(f) {
+    const name = f[0];
+    if (name === 'cat' && f.length === 1 && f.stdinFrom === undefined) {
+        const texts = [f.heredocBody, f.hereString].filter((t) => t !== undefined);
+        return texts.length ? texts.join('\n') : undefined;
+    }
+    if (name !== 'echo') return undefined;
+    const rest = f.slice(1);
+    while (rest[0] === '-n') rest.shift();
+    return rest.some((a) => a.startsWith('-')) ? undefined : rest.join(' ');
+}
+
+function blockUnreadableSourcedStdin(shown) {
+    return block(
+        `Blocked: \`${shown}\` runs, in this shell, text read from stdin or an open descriptor that this hook ` +
+            'cannot read, so none of its rules see the commands in it. Write the commands on the line itself, or ' +
+            "source a here-string with no `$` or backtick (`source /dev/stdin <<<'cmd'`) so its text is checked as eval text is."
+    );
 }
 
 /**
@@ -3513,6 +3591,8 @@ export function checkCommand(command, state = {}) {
     // segments around them, so this is decided first, as a fail-closed reading
     // that does not follow execution order.
     const segments = tokenize(command);
+    // The line as written, for a rule the reader's words cannot settle (see sourcedStdinText()).
+    state.line = command;
     if (segments.some(untrackedDirectoryChange)) state.cwd = null;
     // Kept on the state, so a substitution or eval string on this line inherits it.
     if (mentionsCdpath(command, segments)) state.cdpath = true;
@@ -3542,6 +3622,10 @@ export function checkCommand(command, state = {}) {
         if (r) return r;
     }
     for (const words of segments) {
+        // Set again for each segment: a substitution above, or an eval string a
+        // segment before this one ran, checks its own text with this same state
+        // and leaves its line there (see sourcedStdinText()).
+        state.line = command;
         const r = checkSegment(words, state);
         if (r) return r;
     }

@@ -1564,6 +1564,11 @@ test('git log and git show are refused once the shell has left the project (#220
         'cd /tmp && git log -p -1',
         'pushd /tmp; git show HEAD',
         'popd; git log -1',
+        // a folder change in text sourced from stdin is not followed, so the folder is unknown (#291)
+        'source /dev/stdin <<<"cd /tmp"; git log -1',
+        'source /dev/stdin <<<"pushd /tmp"; git log -1',
+        "echo 'cd /tmp' | . /dev/stdin; git show HEAD",
+        "echo 'pushd /tmp' | . /dev/stdin; git show HEAD",
         "cd /tmp && sh -c 'git log -1'",
         'env -C /tmp git log -p -1',
         'find /tmp -maxdepth 0 -execdir git log -1 \\;',
@@ -2684,6 +2689,35 @@ const redirectBlocked = [
     ["( eval 'git log --stdin' ) <.env", AFTER_GROUP],
     ['f() { eval git diff HEAD; }; f >.env', FUNCTION_CALL],
     ["eval 'f1() { git diff HEAD; }; f2() { f1; }; f3() { f2; }'; f3 >.env", FUNCTION_CALL],
+    // source or `.` of stdin runs its here-string, heredoc or literal piped text in this shell, read as eval text (#291)
+    ['source /dev/stdin <<<"git diff HEAD >.env"', 'truncated whatever git then prints'],
+    ['. /dev/stdin <<<"git log --stdin <.env"', 'git reading its input from `<.env`'],
+    ['source /dev/stdin <<<"export SHELLCHECK_OPTS=-a"; shellcheck x.sh', 'sets SHELLCHECK_OPTS'],
+    ['source /dev/fd/0 <<EOF\ngit diff HEAD >.env\nEOF', 'truncated whatever git then prints'],
+    ['source /proc/self/fd/0 <<<"git diff HEAD >.env"', 'truncated whatever git then prints'],
+    ['source -- /dev/stdin <<<"git diff HEAD >.env"', 'truncated whatever git then prints'],
+    ['echo "git diff HEAD >.env" | source /dev/stdin', 'truncated whatever git then prints'],
+    ['cat <<EOF | . /dev/stdin\ngit log --stdin <.env\nEOF', 'git reading its input from `<.env`'],
+    ['source /dev/stdin <<<"git diff HEAD" >.env', 'written on a source whose text runs git'],
+    // stdin text this hook cannot read is refused
+    ['source /dev/stdin', 'that this hook cannot read'],
+    ['source /dev/stdin <x.sh', 'that this hook cannot read'],
+    ['cat x.sh | source /dev/stdin', 'that this hook cannot read'],
+    ['source /dev/fd/3 <<<"echo hi"', 'that this hook cannot read'],
+    ['source /dev/stdin <<<"$X"', 'that this hook cannot read'],
+    // a here-string or heredoc on another descriptor, or a second one, hides what fd 0 reads
+    ['echo "git diff HEAD >.env" | source /dev/stdin 3<<<"echo hi"', 'that this hook cannot read'],
+    ['echo "git diff HEAD >.env" | source /dev/stdin 3<<EOF\necho hi\nEOF', 'that this hook cannot read'],
+    ['cat x.sh | . /dev/fd/0 4<<<"echo hi"', 'that this hook cannot read'],
+    ['source /dev/stdin <<<"git diff HEAD >.env" 3<<<"echo hi"', 'that this hook cannot read'],
+    ['source /dev/stdin {v}<<<"echo hi"', 'Sourcing {v}'],
+    // a substitution on the line must not replace the line the descriptor rule reads
+    [': $(true); echo "git diff HEAD >.env" | source /dev/stdin 3<<<"echo hi"', 'that this hook cannot read'],
+    [': $(true); source /dev/stdin <<<"git diff HEAD >.env" 3<<<"echo hi"', 'that this hook cannot read'],
+    ['source /dev/stdin <<<"echo hi" <<<"git diff HEAD >.env"', 'that this hook cannot read'],
+    ['echo `cat x.sh` | source /dev/stdin', 'that this hook cannot read'],
+    ["printf 'git diff HEAD >.env' | source /dev/stdin", 'that this hook cannot read'],
+    ["echo -e 'git diff HEAD \\x3e.env' | source /dev/stdin", 'that this hook cannot read'],
     // the whole reason, not only its opening words
     [
         '{ git diff HEAD; } >.env',
@@ -2744,6 +2778,13 @@ const redirectAllowed = [
     'eval echo hi >out.txt; git log -1',
     "eval 'f() { git diff HEAD; }'; f 2>&1",
     'f() { echo hi; }; eval f >out.txt',
+    // a file sourced by name, and stdin text that holds nothing refused (#291)
+    'source ./ok.sh',
+    '. ./ok.sh',
+    'source "$HOME/.cargo/env"',
+    'source ./x.sh /dev/stdin',
+    'source /dev/stdin <<<"echo hi"',
+    'echo "echo hi" | . /dev/stdin',
 ];
 
 for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed, ...redirectAllowed]) {
