@@ -2669,6 +2669,11 @@ const redirectBlocked = [
     ["eval 'git log --stdin' <&3", EVAL_REDIRECT],
     ['command eval git diff HEAD >.env', EVAL_REDIRECT],
     ['eval eval git diff HEAD >.env', EVAL_REDIRECT],
+    ['eval -- git diff HEAD >.env', EVAL_REDIRECT],
+    ['eval -- git log --stdin <.env', EVAL_REDIRECT],
+    ['command eval -- git diff HEAD >.env', EVAL_REDIRECT],
+    ['{ eval -- git diff HEAD; } >.env', AFTER_GROUP],
+    ['f() { eval -- git diff HEAD; }; f >.env', FUNCTION_CALL],
     ['f() { git diff HEAD; }; eval f >.env', EVAL_REDIRECT],
     ["eval 'f() { git diff HEAD; }'; eval f >.env", EVAL_REDIRECT],
     // a group or a function holding an eval of git holds git

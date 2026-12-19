@@ -2778,7 +2778,7 @@ function checkSegment(words, state) {
         return null;
     }
     if (cmd === 'eval') {
-        const text = args.join(' ');
+        const text = evalText(args);
         const inner = checkCommand(text, nested());
         if (inner) return inner;
         // Read after the text, so a function it defines is known (`eval 'f() { git diff HEAD; }'; eval f >.env`).
@@ -2993,7 +2993,12 @@ function runsGitOrCall(words, calls, depth = 0) {
     if (!rest.length) return false;
     if (basename(rest[0]) === 'git' || (calls?.size > 0 && calls.has(rest[0]))) return true;
     if (rest[0] !== 'eval') return false;
-    return depth >= EVAL_DEPTH_LIMIT || holdsGit(rest.slice(1).join(' '), calls, depth + 1);
+    return depth >= EVAL_DEPTH_LIMIT || holdsGit(evalText(rest.slice(1)), calls, depth + 1);
+}
+
+/** The text eval runs from its arguments: a leading `--` ends eval's options and is not part of it. */
+function evalText(args) {
+    return (args[0] === '--' ? args.slice(1) : args).join(' ');
 }
 
 /** Whether a command text runs git in any of its segments, substitutions or eval texts. */
