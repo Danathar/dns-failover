@@ -1564,6 +1564,11 @@ test('git log and git show are refused once the shell has left the project (#220
         'cd /tmp && git log -p -1',
         'pushd /tmp; git show HEAD',
         'popd; git log -1',
+        // a folder change in text sourced from stdin is not followed, so the folder is unknown (#291)
+        'source /dev/stdin <<<"cd /tmp"; git log -1',
+        'source /dev/stdin <<<"pushd /tmp"; git log -1',
+        "echo 'cd /tmp' | . /dev/stdin; git show HEAD",
+        "echo 'pushd /tmp' | . /dev/stdin; git show HEAD",
         "cd /tmp && sh -c 'git log -1'",
         'env -C /tmp git log -p -1',
         'find /tmp -maxdepth 0 -execdir git log -1 \\;',
