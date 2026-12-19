@@ -2706,6 +2706,9 @@ const redirectBlocked = [
     ['cat x.sh | . /dev/fd/0 4<<<"echo hi"', 'that this hook cannot read'],
     ['source /dev/stdin <<<"git diff HEAD >.env" 3<<<"echo hi"', 'that this hook cannot read'],
     ['source /dev/stdin {v}<<<"echo hi"', 'Sourcing {v}'],
+    // a substitution on the line must not replace the line the descriptor rule reads
+    [': $(true); echo "git diff HEAD >.env" | source /dev/stdin 3<<<"echo hi"', 'that this hook cannot read'],
+    [': $(true); source /dev/stdin <<<"git diff HEAD >.env" 3<<<"echo hi"', 'that this hook cannot read'],
     ['source /dev/stdin <<<"echo hi" <<<"git diff HEAD >.env"', 'that this hook cannot read'],
     ['echo `cat x.sh` | source /dev/stdin', 'that this hook cannot read'],
     ["printf 'git diff HEAD >.env' | source /dev/stdin", 'that this hook cannot read'],

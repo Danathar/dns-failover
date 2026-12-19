@@ -3618,6 +3618,10 @@ export function checkCommand(command, state = {}) {
         if (r) return r;
     }
     for (const words of segments) {
+        // Set again for each segment: a substitution above, or an eval string a
+        // segment before this one ran, checks its own text with this same state
+        // and leaves its line there (see sourcedStdinText()).
+        state.line = command;
         const r = checkSegment(words, state);
         if (r) return r;
     }
