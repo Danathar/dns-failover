@@ -3075,6 +3075,13 @@ const STDIN_PATH = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/(?:self|thread-self|\d+)\
  * or no input written on the line at all).
  */
 function sourcedStdinText(words, operands) {
+    // Text built from a variable or a command substitution is not the text
+    // that runs: `X='git diff HEAD >.env'; echo "$X" | source /dev/stdin`.
+    const text = sourcedStdinWords(words, operands);
+    return text !== undefined && /[$`]/.test(text) ? undefined : text;
+}
+
+function sourcedStdinWords(words, operands) {
     // A here-string and a heredoc feed fd 0 only, and the last redirection
     // wins in bash: any `<file` on the line, or an operand naming another
     // descriptor (/dev/fd/3), means the text sourced is not the one written.

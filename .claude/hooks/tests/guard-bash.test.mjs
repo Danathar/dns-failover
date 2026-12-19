@@ -2697,6 +2697,11 @@ const redirectBlocked = [
     // text this hook cannot read is refused
     ['cat x.sh | source /dev/stdin', 'that this hook cannot read'],
     ['source /dev/stdin <.env', 'that this hook cannot read'],
+    ['echo "$(cat x.sh)" | source /dev/stdin', 'that this hook cannot read'],
+    ['echo `cat x.sh` | source /dev/stdin', 'that this hook cannot read'],
+    ["X='git diff HEAD >.env'; echo \"$X\" | source /dev/stdin", 'that this hook cannot read'],
+    ['source /dev/stdin <<<"$X"', 'that this hook cannot read'],
+    ['cat <<EOF | . /dev/stdin\n$X\nEOF', 'that this hook cannot read'],
     ["printf 'git diff HEAD >.env' | source /dev/stdin", 'that this hook cannot read'],
     ["printf 'git log --stdin <.env\\n' | . /dev/stdin", 'that this hook cannot read'],
     ["printf 'export SHELLCHECK_OPTS=-a' | source /dev/stdin; shellcheck x.sh", 'that this hook cannot read'],
