@@ -271,7 +271,15 @@ How the hook finds the command to check:
 - **Wrapper:** the hook looks through a wrapper such as `env` (including
   `env -S`), `exec`, `timeout`, `flock`, `watch`, `taskset`, `chrt`, `ionice`,
   `unshare` or `find -exec` to the command it runs, and into `eval` and `sh -c`
-  strings.
+  strings. A `source` or `.` of `/dev/stdin`, `/dev/fd/N` or `/proc/self/fd/N`
+  runs its input in this shell, so the text of a here-string, heredoc, `cat`
+  of one, or plain `echo` piped in is read as an `eval` string is
+  (`source /dev/stdin <<<'git diff HEAD >.env'`). Input the hook cannot read
+  (a `<` file, another descriptor, another producer such as `printf` or
+  `echo -e`, no input, or text with a `$` or backtick) is refused. Other
+  spellings of those paths (`/dev/./stdin`, `//dev/stdin`,
+  `/proc/self/root/...`, `<(...)`, a name built from a variable or braces)
+  take deliberate obfuscation and are out of scope.
 - **Unlisted program:** behind a program the hook has no rule for, such as
   `setarch`, `prlimit`, `strace` or `script -qc`, a later word or command string
   that names a command the hook checks is checked as though it stood alone.
