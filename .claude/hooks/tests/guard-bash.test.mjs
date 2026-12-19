@@ -2710,6 +2710,11 @@ const redirectBlocked = [
     ['. /dev/fd/3 3<x.sh <<<"echo hi"', 'that this hook cannot read'],
     ['source /dev/fd/3 <<<"echo hi"', 'that this hook cannot read'],
     ['. /dev/fd/3 3<.env', 'that this hook cannot read'],
+    ['source <(echo "git diff HEAD >.env")', 'that this hook cannot read'],
+    ['source <(echo "sudo ls")', 'that this hook cannot read'],
+    ['source <(echo "export SHELLCHECK_OPTS=-a"); shellcheck x.sh', 'that this hook cannot read'],
+    ['source <(cat x.sh)', 'that this hook cannot read'],
+    ['. <(echo "git diff HEAD >.env")', 'that this hook cannot read'],
     // other spellings of the same stdin path (#291): the kernel folds `.`, `..` and repeated slashes
     ['echo "git diff HEAD >.env" | source /dev/./stdin', 'truncated whatever git then prints'],
     ['echo "git diff HEAD >.env" | source //dev/stdin', 'truncated whatever git then prints'],

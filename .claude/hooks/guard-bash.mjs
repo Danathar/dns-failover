@@ -3067,8 +3067,10 @@ function evalRedirectRefusal(outs, stdinFrom, what = 'an eval') {
  * A source/`.` operand that opens this process's stdin or another open
  * descriptor: /dev/stdin, /dev/fd/N, /proc/self/fd/N (#291). A word bash
  * rewrites into one (`$F`) is deliberate obfuscation, out of scope here.
+ * `N` is the placeholder shell-reader gives a `<(...)` process substitution,
+ * whose text is never read here, so it is refused like any unreadable fd.
  */
-const STDIN_PATH = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/(?:self|thread-self|\d+)\/fd\/\d+)$/;
+const STDIN_PATH = /^\/(?:dev\/(?:stdin|fd\/(?:\d+|N))|proc\/(?:self|thread-self|\d+)\/fd\/\d+)$/;
 
 /**
  * Whether a source operand can name stdin or an open descriptor. bash opens
@@ -3083,7 +3085,7 @@ const STDIN_PATH = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/(?:self|thread-self|\d+)\
  */
 function isStdinOperand(a) {
     const n = posix.normalize(a);
-    return STDIN_PATH.test(n) || /(?:^|\/)(?:stdin|fd\/\d+)$/.test(n);
+    return STDIN_PATH.test(n) || /(?:^|\/)(?:stdin|fd\/(?:\d+|N))$/.test(n);
 }
 
 /**
