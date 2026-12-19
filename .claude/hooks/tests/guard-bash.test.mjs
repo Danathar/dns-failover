@@ -1069,6 +1069,18 @@ const hostAllowed = [
     'docker run --rm -it -w /src --name e2e -e SRC=/src -v "$PWD":/src:ro,Z debian:12 true',
     "git ls-files '*.sh' | xargs grep -n set",
     'ls tests | xargs -n1 wc -l',
+    // every read-only command that may run under xargs
+    'echo README.md | xargs egrep x',
+    'echo README.md | xargs fgrep x',
+    'echo README.md | xargs cat',
+    'echo tests | xargs ls',
+    'echo README.md | xargs head -n1',
+    'echo README.md | xargs tail -n1',
+    'echo README.md | xargs sort',
+    'echo README.md | xargs uniq',
+    'echo a | xargs echo',
+    "echo a | xargs printf '%s\\n'",
+    'echo a | xargs true',
     'podman run --rm -v ./tests:/t:ro,Z debian:12 true',
     'podman run --rm -v "${PWD}/tests":/t:ro,Z debian:12 true',
     'podman run --rm -v myvol:/data debian:12 true',
@@ -2482,6 +2494,25 @@ const checkerSecretBlocked = [
     ['export "${n}=-a"', SETS_SHELLCHECK_OPTS],
     ['declare -x `echo X`=-a', SETS_SHELLCHECK_OPTS],
     ['env SHELLCHECK_OPTS=-a bash -n scripts/x.sh', SETS_SHELLCHECK_OPTS],
+    // each builtin that sets the variable it names, also through a nameref,
+    // a loop variable or an arithmetic assignment
+    ['typeset -n r=SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['local SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['readonly SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['mapfile -t SHELLCHECK_OPTS <<<-a', SETS_SHELLCHECK_OPTS],
+    ['readarray -t SHELLCHECK_OPTS <<<-a', SETS_SHELLCHECK_OPTS],
+    ['getopts a SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['wait -p SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['for SHELLCHECK_OPTS in -a; do shellcheck scripts/x.sh; done', SETS_SHELLCHECK_OPTS],
+    ['select SHELLCHECK_OPTS in -a; do break; done', SETS_SHELLCHECK_OPTS],
+    ["let 'SHELLCHECK_OPTS += 1'", SETS_SHELLCHECK_OPTS],
+    ['printf -vSHELLCHECK_OPTS %s -a', SETS_SHELLCHECK_OPTS],
+    // an element assignment, with a subscript of any length (element 0 is the scalar)
+    ['SHELLCHECK_OPTS[0]=-a', SETS_SHELLCHECK_OPTS],
+    ['SHELLCHECK_OPTS[$i]=-a', SETS_SHELLCHECK_OPTS],
+    // a name built from an expansion in any operand, also after a plain one or a prefix
+    ['export X=1 "$n=-a"', SETS_SHELLCHECK_OPTS],
+    ['export "X$n=-a"', SETS_SHELLCHECK_OPTS],
     // xargs adds operands read at run time, which no rule here sees
     ["xargs shellcheck <<<'../x'", 'xargs shellcheck'],
     ['echo ~/.pypirc | xargs shellcheck', 'xargs shellcheck'],
@@ -2548,6 +2579,15 @@ const checkerSecretAllowed = [
     "SHELLCHECK_OPTS='-x -e SC1091' shellcheck scripts/x.sh",
     // the bare name is only searched for
     'grep -rn SHELLCHECK_OPTS docs',
+    // printf without -v prints the name; a longer name only ends in it
+    "printf '%s\\n' SHELLCHECK_OPTS",
+    'OLD_SHELLCHECK_OPTS=-x',
+    // an expansion only in a loop's word list, in a wait operand without -p, or in an option
+    'for f in $FILES; do echo "$f"; done',
+    'wait "$pid"',
+    'export -$o x=1',
+    // without -n the shell runs the script, so the -n location rule does not apply to it
+    'bash ../x.sh',
 ];
 
 // Redirections that reach git (#272): written on git itself, after a group
@@ -2718,6 +2758,18 @@ const redirectBlocked = [
     ['echo `cat x.sh` | source /dev/stdin', 'that this hook cannot read'],
     ["printf 'git diff HEAD >.env' | source /dev/stdin", 'that this hook cannot read'],
     ["echo -e 'git diff HEAD \\x3e.env' | source /dev/stdin", 'that this hook cannot read'],
+    // a `<file` after the here-string is what fd 0 really reads
+    ['source /dev/stdin <<<"echo hi" <x.sh', 'that this hook cannot read'],
+    // of two heredocs fd 0 reads the last, so a line with two is unreadable
+    ['source /dev/stdin <<A <<B\necho hi\nA\ngit diff HEAD >.env\nB', 'that this hook cannot read'],
+    // a descriptor number of more than one digit is still not fd 0
+    ['source /dev/fd/10 10<<<"git diff HEAD >.env"', 'that this hook cannot read'],
+    ['source /proc/self/fd/10 10<<<"git diff HEAD >.env"', 'that this hook cannot read'],
+    // a cd anywhere in the sourced text leaves the folder unknown for the rest of the line
+    ['source /dev/stdin <<<"cd /etc; true"; git diff -- a b', 'a path outside the checkout'],
+    ['source /dev/stdin <<<"true; cd /etc"; git diff --stat', 'run from a folder outside the checkout'],
+    // eval text nested deeper than the hook follows counts as running git
+    ['eval eval eval eval eval eval eval eval eval eval true >notes.txt', EVAL_REDIRECT],
     // the whole reason, not only its opening words
     [
         '{ git diff HEAD; } >.env',
@@ -2730,6 +2782,12 @@ const redirectBlocked = [
 ];
 
 const redirectAllowed = [
+    // a word git that is only an argument (of echo, or of the command eval runs) runs no git
+    '{ echo git; } >notes.txt',
+    'eval echo git >notes.txt',
+    // a path that only contains /dev/stdin is a file like any other
+    'source ./dev/stdin',
+    'source /dev/stdin/x',
     'git log -1 2>&1',
     'git log -1 >&2',
     'git diff HEAD >/dev/null',
