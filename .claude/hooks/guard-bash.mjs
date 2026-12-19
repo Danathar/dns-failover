@@ -3089,10 +3089,9 @@ function isStdinOperand(a) {
 }
 
 /**
- * The text a source of stdin runs: the segment's here-string or heredoc, or
- * what a literal echo/printf, or a cat of a here-string or heredoc, pipes in.
- * Undefined when the text cannot be read here (a `<` file, any other pipe,
- * or no input written on the line at all).
+ * The text a source of stdin runs: the segment's own here-string or heredoc.
+ * Undefined when the text cannot be read here (a `<` file, any pipe, or no
+ * input written on the line at all).
  */
 function sourcedStdinText(words, operands) {
     // Text built from a variable or a command substitution is not the text
@@ -3109,33 +3108,13 @@ function sourcedStdinWords(words, operands) {
     if (operands.some((a) => !STDIN_FD0.test(posix.normalize(a)))) return undefined;
     const texts = [words.heredocBody, words.hereString].filter((t) => t !== undefined);
     if (texts.length) return texts.join('\n');
-    const f = words.pipedFrom;
-    if (!f) return undefined;
-    const payload = plainEchoText(f);
-    if (payload !== undefined) return payload;
-    const fromCat = basename(f[0] ?? '') === 'cat' && f.length === 1 && f.stdinFrom === undefined;
-    const fed = [f.heredocBody, f.hereString].filter((t) => t !== undefined);
-    return fromCat && fed.length ? fed.join('\n') : undefined;
+    // Piped text is never read: `shopt -s xpg_echo` or a function named echo or
+    // cat changes what a producer writes, so any pipe is refused as unreadable.
+    return undefined;
 }
 
 /** The fd 0 spellings of STDIN_PATH: the only operands a here-string or pipe feeds. */
 const STDIN_FD0 = /^\/(?:dev\/(?:stdin|fd\/0+)|proc\/(?:self|thread-self|\d+)\/fd\/0+)$/;
-
-/**
- * The text a plain `echo` writes, or undefined for anything else. printf
- * (its format string is what prints) and echo with -e/-E (escapes decoded, so
- * `\x3e` becomes `>`) write text that differs from the words, so they are
- * refused as unreadable; only -n style options are skipped.
- */
-function plainEchoText(f) {
-    if (basename(f[0] ?? '') !== 'echo') return undefined;
-    let i = 1;
-    while (i < f.length && /^-[neE]+$/.test(f[i])) {
-        if (/[eE]/.test(f[i])) return undefined;
-        i++;
-    }
-    return f.slice(i).join(' ');
-}
 
 function blockUnreadableSourcedStdin(shown) {
     return block(

@@ -275,10 +275,10 @@ How the hook finds the command to check:
   `/dev/fd/N`, `/proc/self/fd/N`, in any spelling such as `/dev/./stdin` or
   `//dev/stdin`; any operand ending in `stdin` or `fd/N`, such as a relative one or one through
   `/proc/self/root`, counts too and is refused as unreadable unless it is a plain fd 0 spelling; only the
-  file operand counts, not the script's arguments) runs its here-string, heredoc or literal
-  piped text in this shell, so that text is read as an `eval` string is
+  file operand counts, not the script's arguments) runs its here-string or heredoc
+  text in this shell, so that text is read as an `eval` string is
   (`source /dev/stdin <<<'git diff HEAD >.env'`); one whose text the hook
-  cannot read (a `<` file, any other pipe, no input on the line, or text with a
+  cannot read (a `<` file, any pipe, since `shopt -s xpg_echo` or a function named `echo` or `cat` changes what a producer writes, no input on the line, or text with a
   `$` or backtick, even inside quotes) is refused.
 - **Unlisted program:** behind a program the hook has no rule for, such as
   `setarch`, `prlimit`, `strace` or `script -qc`, a later word or command string
