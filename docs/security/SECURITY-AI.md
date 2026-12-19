@@ -97,7 +97,9 @@ The host rule and the tools around it:
   `NODE_*`, `PYTHON*`, `PYTEST_*` and `COVERAGE_*` variables that can load code,
   `bash -n` with a word that could turn the syntax-only mode off, and `xargs`
   running anything outside a short list of read-only commands, because its
-  arguments arrive at run time.
+  arguments arrive at run time. shellcheck is not on that list
+  (`echo ~/.pypirc | xargs shellcheck`, `xargs -a list.txt shellcheck`): name
+  the files on the command line instead.
 - `shellcheck`, and a shell run without `-c` (the pre-approved `bash -n`), with
   an operand, an option's `=VALUE` or a `<` stdin file that names a file that
   can hold secrets (the `git diff` list below). shellcheck quotes the lines it
@@ -106,7 +108,17 @@ The host rule and the tools around it:
   its name (`~/.pypirc`, `/etc/x`, `../x`, `$HOME/x`): every operand, option
   value and `<` stdin file must stay inside the checkout, read from the folder
   the shell is in, since no list of secret names is complete. Braces are expanded before options are told from operands (`{-P/tmp,x}` is an
-  option and an operand), and every word after `--` is read as a file. A test reads `.claude/settings.json` and refuses every pre-approved
+  option and an operand), and every word after `--` is read as a file.
+  shellcheck's `--check-sourced` (`-a`, also in a cluster such as `-xa`, and
+  any prefix of the long name from `--c`) is refused: it quotes every finding
+  in a file the script sources, and the script can be a here-string that
+  sources `.env` or a file outside the checkout no operand names
+  (`shellcheck -x -a - <<<'source ./.env'`). `-x` alone is not refused.
+  `SHELLCHECK_OPTS`, whose words shellcheck adds to its own arguments, is held
+  to the same rules when it is assigned in front of shellcheck, and refused
+  when it is set anywhere else (a statement of its own, `export`, `declare`,
+  `read`, `env` in front of another command), since it would reach a later
+  shellcheck unseen. A test reads `.claude/settings.json` and refuses every pre-approved
   `Bash(PREFIX:*)` rule on each secret file shape, unless the rule is listed as
   printing no file content.
 - `gh` writes that do not name `Danathar/dns-failover` (section 6), including
@@ -143,7 +155,14 @@ Git commands that could run a program, or read or write a file:
   behind `coproc` and `coproc NAME`), which bash applies to every command in
   it, and written on a call to a shell function defined on a line that runs
   git (`f() { git log --stdin; }; f <.env`), also one an `eval` string or
-  `trap` action defines. Several input redirections on one command of a line
+  `trap` action defines. The same redirections written on an `eval` whose
+  text runs git or calls such a function (`eval git diff HEAD >.env`, `eval
+  'git log --stdin' <.env`, `f() { git diff HEAD; }; eval f >.env`), since
+  bash opens them before eval runs the text; a group or function that holds
+  such an eval holds git (`{ eval git diff HEAD; } >.env`). These rules cover
+  writes into git's own configuration and hooks too (`git log -1
+  >>.git/config`, `>>~/.gitconfig`, `>>.git/hooks/pre-commit`): any written
+  path on git is refused. Several input redirections on one command of a line
   that runs git or an `exec`, when any of them is unsafe (`git log --stdin
   <.env 3<revs.txt`), since bash applies every one. An `exec` that opens such an
   input for the whole shell (`exec <.env`, `exec 3<.env`), also inside an
