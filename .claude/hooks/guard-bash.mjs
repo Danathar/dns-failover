@@ -2713,7 +2713,7 @@ function checkSegment(words, state) {
         // Text this hook cannot read (a file, a pipe that is not a literal
         // payload, the session's own stdin) is refused (#291).
         if (!args.some((a) => STDIN_PATH.test(a))) return null;
-        const text = sourcedStdinText(words);
+        const text = sourcedStdinText(words, args.filter((a) => STDIN_PATH.test(a)));
         if (text === undefined) return blockUnreadableSourcedStdin(`${cmd} ${args.join(' ')}`);
         const inner = checkCommand(text, nested());
         if (inner) return inner;
@@ -3074,17 +3074,40 @@ const STDIN_PATH = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/(?:self|thread-self|\d+)\
  * Undefined when the text cannot be read here (a `<` file, any other pipe,
  * or no input written on the line at all).
  */
-function sourcedStdinText(words) {
+function sourcedStdinText(words, operands) {
+    // A here-string and a heredoc feed fd 0 only, and the last redirection
+    // wins in bash: any `<file` on the line, or an operand naming another
+    // descriptor (/dev/fd/3), means the text sourced is not the one written.
+    if (words.stdinFrom !== undefined) return undefined;
+    if (operands.some((a) => !STDIN_FD0.test(a))) return undefined;
     const texts = [words.heredocBody, words.hereString].filter((t) => t !== undefined);
     if (texts.length) return texts.join('\n');
-    if (words.stdinFrom !== undefined) return undefined;
     const f = words.pipedFrom;
     if (!f) return undefined;
-    const payload = literalPayload(f);
+    const payload = plainEchoText(f);
     if (payload !== undefined) return payload;
     const fromCat = basename(f[0] ?? '') === 'cat' && f.length === 1 && f.stdinFrom === undefined;
     const fed = [f.heredocBody, f.hereString].filter((t) => t !== undefined);
     return fromCat && fed.length ? fed.join('\n') : undefined;
+}
+
+/** The fd 0 spellings of STDIN_PATH: the only operands a here-string or pipe feeds. */
+const STDIN_FD0 = /^\/(?:dev\/(?:stdin|fd\/0+)|proc\/(?:self|thread-self|\d+)\/fd\/0+)$/;
+
+/**
+ * The text a plain `echo` writes, or undefined for anything else. printf
+ * (its format string is what prints) and echo with -e/-E (escapes decoded, so
+ * `\x3e` becomes `>`) write text that differs from the words, so they are
+ * refused as unreadable; only -n style options are skipped.
+ */
+function plainEchoText(f) {
+    if (basename(f[0] ?? '') !== 'echo') return undefined;
+    let i = 1;
+    while (i < f.length && /^-[neE]+$/.test(f[i])) {
+        if (/[eE]/.test(f[i])) return undefined;
+        i++;
+    }
+    return f.slice(i).join(' ');
 }
 
 function blockUnreadableSourcedStdin(shown) {
