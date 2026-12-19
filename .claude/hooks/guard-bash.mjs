@@ -2718,6 +2718,10 @@ function checkSegment(words, state) {
         if (file === undefined || !STDIN_OPERAND.test(file)) return null;
         const text = sourcedStdinText(file, words, state.line);
         if (text === undefined) return blockUnreadableSourcedStdin(`${cmd} ${args.join(' ')}`);
+        // Its cd or pushd runs in this shell, but nested() gives the text a
+        // child state, so the outer line would still read the old folder: the
+        // folder is unknown from here on, as after `eval 'cd DIR'`.
+        if (tokenize(text).some(changesDirectory)) state.cwd = null;
         const inner = checkCommand(text, nested());
         if (inner) return inner;
         return holdsGit(text, state.gitFunctions) ? evalRedirectRefusal(words.outs, stdinFrom, 'a source') : null;
@@ -3434,20 +3438,11 @@ function trapAction(args) {
  * True if a segment may change the working directory in a way checkSegment()
  * does not follow: the shared changesDirectory() reads it as a cd, pushd or
  * popd, but its command word is not one of them spelled out (`eval cd DIR`,
- * `{cd,} DIR`, `c? DIR`, `$X DIR`), or it sources stdin text this hook reads
- * apart (`source /dev/stdin <<<"cd DIR"`). A plain `cd DIR` is followed by cdTarget().
+ * `{cd,} DIR`, `c? DIR`, `$X DIR`). A plain `cd DIR` is followed by cdTarget().
  */
 function untrackedDirectoryChange(words) {
-    const k = words.findIndex((x) => !(isAssignment(x) || KEYWORDS.has(x) || WRAPPERS.has(basename(x)) || x.startsWith('-')));
-    // `source /dev/stdin <<<"cd /tmp"` runs its text in this shell, and a cd in
-    // it is not followed (its text is read apart, as eval text is), so the
-    // folder is unknown after any sourced stdin (fail closed).
-    if (k !== -1 && (words[k] === 'source' || words[k] === '.')) {
-        const args = words.slice(k + 1);
-        const file = args[0] === '--' ? args[1] : args[0];
-        if (file !== undefined && STDIN_OPERAND.test(file)) return true;
-    }
     if (!changesDirectory(words)) return false;
+    const k = words.findIndex((x) => !(isAssignment(x) || KEYWORDS.has(x) || WRAPPERS.has(basename(x)) || x.startsWith('-')));
     return k === -1 || !CHDIR.has(words[k]);
 }
 
