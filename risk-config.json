@@ -31,7 +31,7 @@
             "required_commands": [
                 "python3 -m pytest",
                 "ruff check .",
-                "git ls-files '*.sh' | xargs shellcheck",
+                "shellcheck install-dns-failover.sh tailscale-dns-failover/install.sh tests/e2e/*.sh",
                 "tests/e2e/run.sh",
                 "python3 -m coverage run -m pytest && python3 -m coverage report",
                 "node scripts/check-policies.mjs",
@@ -66,7 +66,7 @@
             "required_commands": [
                 "python3 -m pytest",
                 "ruff check .",
-                "git ls-files '*.sh' | xargs shellcheck",
+                "shellcheck install-dns-failover.sh tailscale-dns-failover/install.sh tests/e2e/*.sh",
                 "node scripts/check-policies.mjs"
             ],
             "review": "ci"

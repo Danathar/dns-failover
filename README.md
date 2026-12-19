@@ -253,7 +253,7 @@ standard library):
 ```sh
 python3 -m pytest                                          # all unit tests
 ruff check .                                               # lint (config in pyproject.toml)
-git ls-files -z '*.sh' | xargs -0 shellcheck               # shell lint (config in .shellcheckrc)
+shellcheck install-dns-failover.sh tailscale-dns-failover/install.sh tests/e2e/*.sh   # shell lint (config in .shellcheckrc; CI lints every tracked .sh)
 python3 -m coverage run -m pytest && python3 -m coverage report   # coverage floor from pyproject.toml
 tests/e2e/run.sh                                           # end-to-end test in a throwaway container
 ```

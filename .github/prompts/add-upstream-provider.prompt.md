@@ -16,7 +16,7 @@ and the backup is Cloudflare Families on `127.0.0.1:5454`
    its tests; certificate checking must stay on.
 4. If ports or unit names change, update `install-dns-failover.sh`, the
    units, `dnsmasq-*.conf`, the tests and the README tables together.
-5. Run `python3 -m pytest`, `ruff check .`, `git ls-files '*.sh' | xargs shellcheck`
+5. Run `python3 -m pytest`, `ruff check .`, `shellcheck install-dns-failover.sh tailscale-dns-failover/install.sh tests/e2e/*.sh`
    and `tests/e2e/run.sh`.
 6. Do not start Stubby or dnsmasq on the host and do not run the installers.
 
