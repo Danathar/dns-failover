@@ -224,7 +224,9 @@
 // Read-only gh commands (view, list, status, diff, checks, api GET, ...) are
 // always allowed. The command is split into segments on && || ; | & newlines,
 // subshells and command substitutions; shell -c, eval, watch and
-// `flock FILE -c` strings are analysed recursively. Quoted text is data, so a quoted "sudo" or script name inside
+// `flock FILE -c` strings are analysed recursively, and so is the text a
+// `source`/`.` of /dev/stdin, /dev/fd/N or /proc/self/fd/N reads from a
+// here-string, heredoc or literal pipe (one it cannot read is refused). Quoted text is data, so a quoted "sudo" or script name inside
 // an `echo` or a read-only command is fine.
 
 import { basename, dirname, join, isAbsolute, resolve } from 'node:path';
@@ -2705,7 +2707,17 @@ function checkSegment(words, state) {
     if (isChecker(w[0])) return checkUpstreamCheck(args, env, `Running ${w[0]}`);
     if (isProtected(w[0])) return blockProtected(`Running ${w[0]}`);
     if (cmd === 'source' || cmd === '.') {
-        return args.some(isProtected) ? blockProtected(`Sourcing ${args.find(isProtected)}`) : null;
+        if (args.some(isProtected)) return blockProtected(`Sourcing ${args.find(isProtected)}`);
+        // `source /dev/stdin <<<'git diff HEAD >.env'` runs the here-string in
+        // this shell as eval runs its text, so that text is read the same way.
+        // Text this hook cannot read (a file, a pipe that is not a literal
+        // payload, the session's own stdin) is refused (#291).
+        if (!args.some((a) => STDIN_PATH.test(a))) return null;
+        const text = sourcedStdinText(words);
+        if (text === undefined) return blockUnreadableSourcedStdin(`${cmd} ${args.join(' ')}`);
+        const inner = checkCommand(text, nested());
+        if (inner) return inner;
+        return holdsGit(text, state.gitFunctions) ? evalRedirectRefusal(words.outs, stdinFrom, 'a source') : null;
     }
     if (cmd === 'find') return checkFindExec(args, here);
     if (cmd === 'shellcheck') {
@@ -3031,22 +3043,56 @@ function holdsGit(text, calls, depth = 0) {
  * >.env` truncates the file, `eval 'git log --stdin' <.env` prints its first
  * line, and `f() { git diff HEAD; }; eval f >.env` does the same through f.
  */
-function evalRedirectRefusal(outs, stdinFrom) {
+function evalRedirectRefusal(outs, stdinFrom, what = 'an eval') {
     const written = (outs ?? []).find(writesPath);
     if (written !== undefined) {
         return block(
-            `Blocked: \`>${written}\` is written on an eval whose text runs git, and bash opens it for writing ` +
-                `before eval runs the text, so the file is truncated before git starts (\`eval git diff HEAD >.env\`). ${WRITE_ADVICE}`
+            `Blocked: \`>${written}\` is written on ${what} whose text runs git, and bash opens it for writing ` +
+                `before the text runs, so the file is truncated before git starts (\`eval git diff HEAD >.env\`). ${WRITE_ADVICE}`
         );
     }
     if (stdinFrom !== undefined && (unsafeInputTarget(stdinFrom) || DUP_FD.test(stdinFrom))) {
         return block(
-            `Blocked: \`<${stdinFrom}\` is written on an eval whose text runs git, and every command the text runs ` +
+            `Blocked: \`<${stdinFrom}\` is written on ${what} whose text runs git, and every command the text runs ` +
                 "reads that input, so git log --stdin prints its lines (`eval 'git log --stdin' <.env`). " +
                 READ_ADVICE
         );
     }
     return null;
+}
+
+/**
+ * A source/`.` operand that opens this process's stdin or another open
+ * descriptor: /dev/stdin, /dev/fd/N, /proc/self/fd/N (#291). A word bash
+ * rewrites into one (`$F`) is deliberate obfuscation, out of scope here.
+ */
+const STDIN_PATH = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/(?:self|thread-self|\d+)\/fd\/\d+)$/;
+
+/**
+ * The text a source of stdin runs: the segment's here-string or heredoc, or
+ * what a literal echo/printf, or a cat of a here-string or heredoc, pipes in.
+ * Undefined when the text cannot be read here (a `<` file, any other pipe,
+ * or no input written on the line at all).
+ */
+function sourcedStdinText(words) {
+    const texts = [words.heredocBody, words.hereString].filter((t) => t !== undefined);
+    if (texts.length) return texts.join('\n');
+    if (words.stdinFrom !== undefined) return undefined;
+    const f = words.pipedFrom;
+    if (!f) return undefined;
+    const payload = literalPayload(f);
+    if (payload !== undefined) return payload;
+    const fromCat = basename(f[0] ?? '') === 'cat' && f.length === 1 && f.stdinFrom === undefined;
+    const fed = [f.heredocBody, f.hereString].filter((t) => t !== undefined);
+    return fromCat && fed.length ? fed.join('\n') : undefined;
+}
+
+function blockUnreadableSourcedStdin(shown) {
+    return block(
+        `Blocked: \`${shown}\` runs, in this shell, text read from stdin or an open descriptor that this hook cannot ` +
+            'read, so none of its rules see the commands in it. Write the commands on the line itself, or source ' +
+            'a here-string (`source /dev/stdin <<<\'cmd\'`) so its text is checked as eval text is.'
+    );
 }
 
 /**
