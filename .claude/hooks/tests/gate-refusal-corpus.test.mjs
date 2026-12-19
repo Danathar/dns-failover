@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
-const CORPUS_SHA256 = '62aa19fa49fa2f99ba97ae1a5c32e418c6c3006ce65cb49d23836441c1aaf3fd';
+const CORPUS_SHA256 = '7afc6d4e14deba7bfa8afad8c9360cc40a6fa82f6f8f60299e863226ac7c38aa';
 const settings = JSON.parse(readFileSync(`${ROOT}.claude/settings.json`, 'utf8'));
 const raw = readFileSync(CORPUS_PATH);
 const corpus = JSON.parse(raw.toString('utf8'));
@@ -50,7 +50,19 @@ const corpus = JSON.parse(raw.toString('utf8'));
 //     the shared reader leaves `{fd}` where exec's program name stands, and a
 //     program name holding a brace could expand to a protected script, so the
 //     gate refuses it. Reading `{fd}` as a redirection would loosen that rule.
-const OVER_REFUSED = new Set(['allow-quoted-substitution-array', 'dir-change-cdpath-allow-root', 'config-reach-allow-descriptor-variable']);
+// allow-function-call-redirect-no-gated-command  `f() { echo hi; }; f >out; git diff HEAD`
+// allow-function-call-compound-body-no-gated-command  `f() if true; then echo hi; fi; f >out; git diff HEAD`:
+//     a redirection on a call of a shell function defined on a line that runs
+//     git is refused whichever function holds git (functionCallRefusal()), so
+//     the gate never has to find where a function's body ends. Weighing each
+//     body would let these through, and would loosen that rule.
+const OVER_REFUSED = new Set([
+    'allow-quoted-substitution-array',
+    'dir-change-cdpath-allow-root',
+    'config-reach-allow-descriptor-variable',
+    'allow-function-call-redirect-no-gated-command',
+    'allow-function-call-compound-body-no-gated-command',
+]);
 
 // A redirection on git that writes a path, or reads one outside the checkout,
 // a word bash rewrites or a file that can hold secrets, is refused (#272), so

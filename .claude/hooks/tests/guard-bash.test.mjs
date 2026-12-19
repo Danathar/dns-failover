@@ -253,7 +253,7 @@ const allowed = [
     'bash -n tests/e2e/in-container.sh tests/unit/helpers.bash',
     'bash -n -- monitor.py',
     'bats tests/',
-    "git ls-files '*.sh' | xargs shellcheck",
+    'shellcheck install-dns-failover.sh tests/e2e/*.sh',
     'cat monitor.py',
     'git diff -- monitor.py',
     'grep -n "dnf install" monitor.py',
@@ -1022,7 +1022,6 @@ const hostAllowed = [
     'ruff check .',
     // Reading, linting and syntax-checking the protected scripts is not running them
     'shellcheck install-dns-failover.sh tailscale-dns-failover/install.sh',
-    "git ls-files '*.sh' | xargs shellcheck",
     'bash -n install-dns-failover.sh',
     'sh -n tailscale-dns-failover/install.sh',
     'chmod +x tailscale-dns-failover/configure.py',
@@ -2316,6 +2315,8 @@ const diffAllowed = [
 // shellcheck and `bash -n` are pre-approved and print lines of the files they
 // read (shellcheck quotes each line it flags, `bash -n` the line it cannot
 // parse), so the secret-file rule of `git diff` holds for them too (#266).
+const CHECK_SOURCED = 'turns on --check-sourced';
+const SETS_SHELLCHECK_OPTS = 'sets SHELLCHECK_OPTS';
 const checkerSecretBlocked = [
     ...[
         '.env', 'sub/.env.local', '.netrc', 'tls/server.pem', 'server.key', '~/.ssh/id_rsa', '~/.ssh/id_ed25519',
@@ -2443,6 +2444,42 @@ const checkerSecretBlocked = [
     ['bash -n "$HOME/x"', 'only parses a script'],
     // bash expands $HOME before shellcheck reads the word
     ['shellcheck "$HOME/x"', 'expands before shellcheck reads it'],
+    // --check-sourced (-a) quotes every finding in a file the script sources,
+    // and the script can be a here-string that sources .env
+    ["shellcheck -s bash -x -a - <<<'source ./.env'", CHECK_SOURCED],
+    ["shellcheck -x -a - <<<'source ~/.pypirc'", CHECK_SOURCED],
+    ['shellcheck -a scripts/x.sh', CHECK_SOURCED],
+    ['shellcheck -xa scripts/x.sh', CHECK_SOURCED],
+    ['shellcheck -ax scripts/x.sh', CHECK_SOURCED],
+    ['shellcheck -Va scripts/x.sh', CHECK_SOURCED],
+    ['shellcheck -s bash -a scripts/x.sh', CHECK_SOURCED],
+    ['shellcheck --check-sourced scripts/x.sh', CHECK_SOURCED],
+    ['shellcheck --check-sou scripts/x.sh', CHECK_SOURCED],
+    ['shellcheck --ch scripts/x.sh', CHECK_SOURCED],
+    ['shellcheck --c scripts/x.sh', CHECK_SOURCED],
+    ['shellcheck {-x,-a} scripts/x.sh', CHECK_SOURCED],
+    ['timeout 60 shellcheck -a scripts/x.sh', CHECK_SOURCED],
+    // SHELLCHECK_OPTS is split into words in front of shellcheck's own arguments
+    ['SHELLCHECK_OPTS=-a shellcheck -x scripts/x.sh', CHECK_SOURCED],
+    ['env SHELLCHECK_OPTS=-a shellcheck scripts/x.sh', CHECK_SOURCED],
+    ['SHELLCHECK_OPTS+=-xa shellcheck scripts/x.sh', CHECK_SOURCED],
+    ['SHELLCHECK_OPTS=./.env shellcheck scripts/x.sh', SECRET],
+    ['SHELLCHECK_OPTS=../x shellcheck scripts/x.sh', OUTSIDE_CHECKER],
+    ["SHELLCHECK_OPTS='-x ~/.pypirc' shellcheck scripts/x.sh", OUTSIDE_CHECKER],
+    ['SHELLCHECK_OPTS="$X" shellcheck scripts/x.sh', 'expands before shellcheck reads it'],
+    // set anywhere else, it reaches a later shellcheck unseen
+    ['export SHELLCHECK_OPTS=-a; shellcheck scripts/x.sh', SETS_SHELLCHECK_OPTS],
+    ['SHELLCHECK_OPTS=-a; export SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['declare -x SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['read -r SHELLCHECK_OPTS <<<-a', SETS_SHELLCHECK_OPTS],
+    ['printf -v SHELLCHECK_OPTS %s -a', SETS_SHELLCHECK_OPTS],
+    ['env SHELLCHECK_OPTS=-a bash -n scripts/x.sh', SETS_SHELLCHECK_OPTS],
+    // xargs adds operands read at run time, which no rule here sees
+    ["xargs shellcheck <<<'../x'", 'xargs shellcheck'],
+    ['echo ~/.pypirc | xargs shellcheck', 'xargs shellcheck'],
+    ['xargs -a list.txt shellcheck', 'xargs shellcheck'],
+    ["git ls-files '*.sh' | xargs shellcheck", 'xargs shellcheck'],
+    ["git ls-files -z '*.sh' | xargs -0 shellcheck", 'xargs shellcheck'],
 ];
 
 const checkerSecretAllowed = [
@@ -2493,8 +2530,16 @@ const checkerSecretAllowed = [
     'shellcheck -e SC2086 -f gcc -s bash -S warning -o all -P SCRIPTDIR -x scripts/x.sh',
     'shellcheck --source-path=tests -C never scripts/x.sh',
     'shellcheck -x {scripts/x.sh,tests/e2e/run.sh}',
-    'shellcheck {-x,-a} scripts/x.sh',
     'shellcheck -- scripts/x.sh -x.sh',
+    // -x alone prints nothing from a sourced file; -s and -C take the rest of the word as a value
+    'shellcheck -x scripts/x.sh',
+    'shellcheck -sa scripts/x.sh',
+    'shellcheck -Calways scripts/x.sh',
+    'shellcheck --color=always scripts/x.sh',
+    // SHELLCHECK_OPTS in front of shellcheck is read as its arguments are
+    "SHELLCHECK_OPTS='-x -e SC1091' shellcheck scripts/x.sh",
+    // the bare name is only searched for
+    'grep -rn SHELLCHECK_OPTS docs',
 ];
 
 // Redirections that reach git (#272): written on git itself, after a group
@@ -2506,6 +2551,7 @@ const AFTER_GROUP = 'ends a group holding git';
 const EXEC_OPENS = 'opens that input for the shell itself';
 const SEVERAL_INPUTS = 'one of several input redirections';
 const FUNCTION_CALL = 'a shell function defined on a line that runs git';
+const EVAL_REDIRECT = 'written on an eval whose text runs git';
 const redirectBlocked = [
     ['git diff HEAD >.env', WRITES_ON_GIT],
     ['>.env git diff HEAD', WRITES_ON_GIT],
@@ -2616,6 +2662,20 @@ const redirectBlocked = [
     ['f() { git diff HEAD; }; f >notes.txt', 'truncates it. Read the output on stdout'],
     // a wrapper inside the group still runs git there
     ['{ env git diff HEAD; } >.env', AFTER_GROUP],
+    // bash opens a redirection on eval before it runs the text, which runs git
+    ['eval git diff HEAD >.env', EVAL_REDIRECT],
+    ["eval 'git diff HEAD' >notes.txt", EVAL_REDIRECT],
+    ["eval 'git log --stdin' <.env", EVAL_REDIRECT],
+    ["eval 'git log --stdin' <&3", EVAL_REDIRECT],
+    ['command eval git diff HEAD >.env', EVAL_REDIRECT],
+    ['eval eval git diff HEAD >.env', EVAL_REDIRECT],
+    ['f() { git diff HEAD; }; eval f >.env', EVAL_REDIRECT],
+    ["eval 'f() { git diff HEAD; }'; eval f >.env", EVAL_REDIRECT],
+    // a group or a function holding an eval of git holds git
+    ['{ eval git diff HEAD; } >.env', AFTER_GROUP],
+    ["( eval 'git log --stdin' ) <.env", AFTER_GROUP],
+    ['f() { eval git diff HEAD; }; f >.env', FUNCTION_CALL],
+    ["eval 'f1() { git diff HEAD; }; f2() { f1; }; f3() { f2; }'; f3 >.env", FUNCTION_CALL],
     // the whole reason, not only its opening words
     [
         '{ git diff HEAD; } >.env',
@@ -2669,6 +2729,13 @@ const redirectAllowed = [
     "f() { echo hi; }; eval 'f <.env'",
     // a function called with a write on a line that runs no git
     'f() { echo hi; }; f >out.txt',
+    // a descriptor form, /dev/null or a file in the checkout on an eval of git; a write on an eval of no git
+    'eval git diff HEAD 2>&1',
+    'eval git log -1 >/dev/null',
+    "eval 'git log --stdin' <revs.txt",
+    'eval echo hi >out.txt; git log -1',
+    "eval 'f() { git diff HEAD; }'; f 2>&1",
+    'f() { echo hi; }; eval f >out.txt',
 ];
 
 for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed, ...redirectAllowed]) {

@@ -67,6 +67,16 @@
 //     `bash -n` are also refused any such word outside the checkout
 //     (`~/.pypirc`, `/tmp/x`, `../x`, `<../x`), since no list of secret names
 //     is complete.
+//   - shellcheck with --check-sourced (`-a`, in a cluster such as `-xa`, or
+//     any prefix of the long name from `--c`): it reports every finding in a
+//     file the script sources, quoting the lines, and the script can be a
+//     here-string that sources `.env` or `~/.pypirc`, a file no operand names.
+//     `-x` alone is fine. SHELLCHECK_OPTS, which shellcheck splits into words
+//     and puts in front of its own arguments, is held to the same rules when
+//     it is assigned in front of shellcheck (`SHELLCHECK_OPTS=-x shellcheck
+//     x.sh`); assigned anywhere else (a statement of its own, export,
+//     declare, read, ...) it is refused, since it would reach a later
+//     shellcheck unseen.
 //   - a redirection that writes a path on git (`git diff HEAD >.env`
 //     truncates the file before git runs), and an input redirection on git
 //     from a file outside the checkout, a word bash rewrites, a descriptor
@@ -78,7 +88,11 @@
 //     --stdin`), also from the text of an eval or a trap action (#272);
 //     a redirection on a call to a shell function defined on a line that
 //     runs git (`f() { git log --stdin; }; f <.env`), whichever line of an
-//     eval or trap defines it; and several input redirections on one piece
+//     eval or trap defines it; a redirection written on an eval whose text
+//     runs git or calls such a function (`eval git diff HEAD >.env`, `eval f
+//     >.env`), which bash opens before eval runs the text, and a group that
+//     holds such an eval counts as a group that holds git
+//     (`{ eval git diff HEAD; } >.env`); and several input redirections on one piece
 //     of a line that runs git or an exec, when any of them is unsafe
 //     (`git log --stdin <.env 3<revs.txt`).
 //   - `git log` and `git show` from a shell or wrapper that has left the
@@ -101,10 +115,12 @@
 //     giving an integer variable (`declare -i n`) a value are refused: bash
 //     evaluates that value as arithmetic. So is `${n:=value}` when the value
 //     names one of them or holds an expansion.
-//   - git, node, python/pytest, curl/wget, systemctl/service/tailscale or a
-//     shell run through xargs: xargs appends words read at run time
-//     (`printf '%s\n' --output=FILE | xargs git log`), so none of the
-//     argument checks here could see them.
+//   - git, node, python/pytest, curl/wget, systemctl/service/tailscale,
+//     shellcheck or a shell run through xargs: xargs appends words read at
+//     run time (`printf '%s\n' --output=FILE | xargs git log`, `echo
+//     ~/.pypirc | xargs shellcheck`, `xargs -a list.txt shellcheck`), so none
+//     of the argument checks here could see them. Name the files instead
+//     (`shellcheck install-dns-failover.sh tests/e2e/*.sh`).
 //   - `bash -n` (pre-approved syntax check) with a word beginning with +
 //     (`+n`, `+o noexec` turn -n off and run the script) or one bash could
 //     expand into such a word ({, }, *, ?, [, $, backtick).
@@ -818,6 +834,102 @@ function checkCheckerOutside(what, args, stdinFrom, state) {
         }
     }
     return null;
+}
+
+/**
+ * Whether one shellcheck word turns on --check-sourced. shellcheck accepts
+ * any unambiguous prefix of a long option, and `--ch` already names only this
+ * one; `--c` (shared with --color) is refused too, which can only refuse more.
+ * In a short cluster `a` counts while it stands among the letters that take
+ * no value (SHELLCHECK_FLAG_LETTERS): `-xa` is `-x -a`, but `-sa` is `-s a`.
+ */
+function turnsOnCheckSourced(word) {
+    if (word.startsWith('--')) {
+        const name = word.split('=')[0];
+        return name.length > 2 && '--check-sourced'.startsWith(name);
+    }
+    if (!word.startsWith('-') || word === '-') return false;
+    return SHELLCHECK_FLAG_LETTERS.exec(word.slice(1))[0].includes('a');
+}
+
+/**
+ * shellcheck's --check-sourced (`-a`) reports every finding in each file the
+ * script sources and quotes the line above it. With `-x` the sourced file
+ * can be any file the script text names, and the script need not be on disk:
+ * `shellcheck -x -a - <<<'source ./.env'` prints .env back, and no operand
+ * the rules above vet names it. Nothing here lints with it, so it is refused
+ * in every spelling, also as one of the brace forms of a word (`{-x,-a}`).
+ * `-x` on its own resolves names in a sourced file and prints nothing from it.
+ */
+function checkCheckSourced(args) {
+    for (const arg of args) {
+        spend();
+        const forms = braceForms(arg);
+        if (forms === null) return block(`Blocked: \`shellcheck ${arg}\` has more brace forms than this hook reads.`);
+        if (forms.some(turnsOnCheckSourced)) {
+            return block(
+                `Blocked: \`shellcheck ${arg}\` turns on --check-sourced, which reports every finding in a file the ` +
+                    'script sources and quotes its lines; the script can source .env or a file outside the checkout ' +
+                    'that no operand names (`shellcheck -x -a - <<<\'source ./.env\'`). Run shellcheck without -a; ' +
+                    '-x alone is not refused.'
+            );
+        }
+    }
+    return null;
+}
+
+// shellcheck splits SHELLCHECK_OPTS at whitespace and puts the words in front
+// of its own arguments, operands included, so `SHELLCHECK_OPTS=-a` turns on
+// --check-sourced and `SHELLCHECK_OPTS=./.env` lints the .env. An assignment
+// in front of shellcheck itself is vetted in checkSegment() with the rules
+// its arguments follow; any other assignment (a statement of its own, export,
+// declare, env in front of another command) is refused by
+// shellcheckOptsRefusal(), since a later shellcheck, also in a later call,
+// would read it unseen.
+const SHELLCHECK_OPTS_ASSIGNMENT = /^SHELLCHECK_OPTS(?:\[[^\]]*\])?\+?=/;
+
+// The builtins that set or export a variable they name in an operand.
+const SETS_NAMED_VARIABLE = new Set([
+    'export', 'declare', 'typeset', 'local', 'readonly', 'read', 'mapfile', 'readarray', 'printf', 'getopts', 'wait',
+    'for', 'select', 'let',
+]);
+
+/**
+ * The refusal for SHELLCHECK_OPTS set anywhere but in front of shellcheck,
+ * or null. A word that only quotes the assignment (`echo SHELLCHECK_OPTS=-a`)
+ * is refused too, which can only refuse more; search for the bare name.
+ */
+function shellcheckOptsRefusal(segments) {
+    for (const words of segments) {
+        spend();
+        const run = commandWords(words);
+        if (run.length > 0 && basename(run[0]) === 'shellcheck') continue;
+        // printf sets a variable only through -v; any other printf prints its words.
+        const setter = run.length > 0 && SETS_NAMED_VARIABLE.has(run[0]) && (run[0] !== 'printf' || run.some((x) => x.startsWith('-v')));
+        const word = words.find((x) => SHELLCHECK_OPTS_ASSIGNMENT.test(x) || (setter && x.includes('SHELLCHECK_OPTS')));
+        if (word !== undefined) {
+            return block(
+                `Blocked: \`${word}\` sets SHELLCHECK_OPTS, whose words shellcheck adds to its own arguments, so ` +
+                    '`SHELLCHECK_OPTS=-a` or `SHELLCHECK_OPTS=./.env` reaches a later shellcheck without this hook ' +
+                    'seeing those words. Write the options on the shellcheck command itself.'
+            );
+        }
+    }
+    return null;
+}
+
+/**
+ * The SHELLCHECK_OPTS words assigned in front of shellcheck (`=` and `+=`,
+ * also through env), vetted with the rules its own arguments follow.
+ */
+function checkShellcheckOpts(inlineEnv, state) {
+    const value = ['SHELLCHECK_OPTS', 'SHELLCHECK_OPTS+']
+        .filter((name) => Object.hasOwn(inlineEnv, name))
+        .map((name) => inlineEnv[name])
+        .join(' ');
+    const words = value.split(/\s+/).filter(Boolean);
+    if (!words.length) return null;
+    return checkSecretFileRead('shellcheck', words, undefined, true) ?? checkCheckerOutside('shellcheck', words, undefined, state) ?? checkCheckSourced(words);
 }
 
 /**
@@ -1574,8 +1686,10 @@ const NET_CLIENTS = new Set(['curl', 'wget', 'http', 'https', 'xh', 'xhs', 'aria
 // Under xargs the command line gains words read at run time, which no check here
 // sees. Only commands that are read-only whatever their arguments are may run under
 // xargs; everything else (gh, git, node, python, the checker, curl, ...) is refused.
+// shellcheck is not one: it prints lines of the files it reads, and the
+// location and secret-file rules can only vet the operands they see.
 const XARGS_SAFE = new Set([
-    'shellcheck', 'grep', 'egrep', 'fgrep', 'cat', 'wc', 'ls', 'head', 'tail', 'sort', 'uniq', 'echo', 'printf', 'true',
+    'grep', 'egrep', 'fgrep', 'cat', 'wc', 'ls', 'head', 'tail', 'sort', 'uniq', 'echo', 'printf', 'true',
     'basename', 'dirname', 'stat', 'file',
 ]);
 const XARGS_OPAQUE = (cmd) => !XARGS_SAFE.has(cmd);
@@ -2577,7 +2691,14 @@ function checkSegment(words, state) {
         return args.some(isProtected) ? blockProtected(`Sourcing ${args.find(isProtected)}`) : null;
     }
     if (cmd === 'find') return checkFindExec(args, here);
-    if (cmd === 'shellcheck') return checkSecretFileRead(cmd, args, stdinFrom, true) ?? checkCheckerOutside(cmd, args, stdinFrom, here);
+    if (cmd === 'shellcheck') {
+        return (
+            checkSecretFileRead(cmd, args, stdinFrom, true) ??
+            checkCheckerOutside(cmd, args, stdinFrom, here) ??
+            checkCheckSourced(args) ??
+            checkShellcheckOpts(inlineEnv, here)
+        );
+    }
     if (SHELLS.has(cmd)) {
         // `bash -n` is pre-approved in .claude/settings.json because -n parses a
         // script without running it, but a later `+n` or `+o noexec` turns -n off
@@ -2656,7 +2777,13 @@ function checkSegment(words, state) {
         }
         return null;
     }
-    if (cmd === 'eval') return checkCommand(args.join(' '), nested());
+    if (cmd === 'eval') {
+        const text = args.join(' ');
+        const inner = checkCommand(text, nested());
+        if (inner) return inner;
+        // Read after the text, so a function it defines is known (`eval 'f() { git diff HEAD; }'; eval f >.env`).
+        return holdsGit(text, state.gitFunctions) ? evalRedirectRefusal(words.outs, stdinFrom) : null;
+    }
     // A trap action runs in this shell, before every simple command for DEBUG:
     // `trap 'exec <.env' DEBUG; git log --stdin` opens the file for that git.
     // The action is read as a command line of its own.
@@ -2852,17 +2979,52 @@ function commandWords(words) {
     }
 }
 
-/** Whether a segment runs git, read through reserved words, assignments and wrappers. */
-function runsGit(words) {
+// How deep holdsGit() follows eval inside eval text; deeper text counts as running git.
+const EVAL_DEPTH_LIMIT = 8;
+
+/**
+ * Whether a segment runs git, read through reserved words, assignments and
+ * wrappers (commandWords()): itself, through a call of one of the shell
+ * functions in `calls`, or through an eval whose text does, since eval runs
+ * its text in this shell with the segment's redirections in place.
+ */
+function runsGitOrCall(words, calls, depth = 0) {
     const rest = commandWords(words);
-    return rest.length > 0 && basename(rest[0]) === 'git';
+    if (!rest.length) return false;
+    if (basename(rest[0]) === 'git' || (calls?.size > 0 && calls.has(rest[0]))) return true;
+    if (rest[0] !== 'eval') return false;
+    return depth >= EVAL_DEPTH_LIMIT || holdsGit(rest.slice(1).join(' '), calls, depth + 1);
 }
 
-/** Whether a command text runs git in any of its segments or substitutions. */
-function holdsGit(text, calls) {
+/** Whether a command text runs git in any of its segments, substitutions or eval texts. */
+function holdsGit(text, calls, depth = 0) {
     spend();
-    const runs = (words) => runsGit(words) || (calls?.size > 0 && calls.has(commandWords(words)[0]));
-    return tokenize(text).some(runs) || extractSubstitutions(text).some((t) => holdsGit(t, calls));
+    return tokenize(text).some((words) => runsGitOrCall(words, calls, depth)) || extractSubstitutions(text).some((t) => holdsGit(t, calls, depth));
+}
+
+/**
+ * The redirections written on an eval whose text runs git or calls a shell
+ * function that does. bash opens them before eval reads its text, and every
+ * command the text runs inherits them, as for a group: `eval git diff HEAD
+ * >.env` truncates the file, `eval 'git log --stdin' <.env` prints its first
+ * line, and `f() { git diff HEAD; }; eval f >.env` does the same through f.
+ */
+function evalRedirectRefusal(outs, stdinFrom) {
+    const written = (outs ?? []).find(writesPath);
+    if (written !== undefined) {
+        return block(
+            `Blocked: \`>${written}\` is written on an eval whose text runs git, and bash opens it for writing ` +
+                `before eval runs the text, so the file is truncated before git starts (\`eval git diff HEAD >.env\`). ${WRITE_ADVICE}`
+        );
+    }
+    if (stdinFrom !== undefined && (unsafeInputTarget(stdinFrom) || DUP_FD.test(stdinFrom))) {
+        return block(
+            `Blocked: \`<${stdinFrom}\` is written on an eval whose text runs git, and every command the text runs ` +
+                "reads that input, so git log --stdin prints its lines (`eval 'git log --stdin' <.env`). " +
+                READ_ADVICE
+        );
+    }
+    return null;
 }
 
 /**
@@ -2958,7 +3120,8 @@ function keywordGroupRefusal(segments, substitutionsRunGit, calls) {
         const rest = seg.slice(i);
         // A substitution anywhere in the segment runs inside the group too (`{ x=$(git log --stdin); } <.env`).
         const substitution = seg.some((w) => /\$\(|`|\/dev\/fd\/N/.test(w));
-        if (stack.length && ((rest.length > 0 && (runsGit(rest) || calls?.has(commandWords(rest)[0]))) || (substitution && substitutionsRunGit()))) {
+        // An eval of git, or of a call of such a function, runs it inside the group too (`{ eval git diff HEAD; } >.env`).
+        if (stack.length && ((rest.length > 0 && runsGitOrCall(rest, calls)) || (substitution && substitutionsRunGit()))) {
             for (const group of stack) group.git = true;
         }
         if (closed?.git) {
@@ -3365,6 +3528,8 @@ export function checkCommand(command, state = {}) {
         const r = execInputRefusal(words);
         if (r) return r;
     }
+    const shellcheckOpts = shellcheckOptsRefusal(segments);
+    if (shellcheckOpts) return shellcheckOpts;
     const several = multipleInputRefusal(command);
     if (several) return several;
     // An eval string or trap action run above may have added git functions, so a
