@@ -229,7 +229,7 @@
 // here-string, heredoc or literal pipe (one it cannot read is refused). Quoted text is data, so a quoted "sudo" or script name inside
 // an `echo` or a read-only command is fine.
 
-import { basename, dirname, join, isAbsolute, resolve } from 'node:path';
+import { basename, dirname, join, isAbsolute, resolve, posix } from 'node:path';
 import { readFileSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -2712,8 +2712,8 @@ function checkSegment(words, state) {
         // this shell as eval runs its text, so that text is read the same way.
         // Text this hook cannot read (a file, a pipe that is not a literal
         // payload, the session's own stdin) is refused (#291).
-        if (!args.some((a) => STDIN_PATH.test(a))) return null;
-        const text = sourcedStdinText(words, args.filter((a) => STDIN_PATH.test(a)));
+        if (!args.some(isStdinOperand)) return null;
+        const text = sourcedStdinText(words, args.filter(isStdinOperand));
         if (text === undefined) return blockUnreadableSourcedStdin(`${cmd} ${args.join(' ')}`);
         const inner = checkCommand(text, nested());
         if (inner) return inner;
@@ -3069,6 +3069,19 @@ function evalRedirectRefusal(outs, stdinFrom, what = 'an eval') {
 const STDIN_PATH = /^\/(?:dev\/(?:stdin|fd\/\d+)|proc\/(?:self|thread-self|\d+)\/fd\/\d+)$/;
 
 /**
+ * Whether a source operand can name stdin or an open descriptor. bash opens
+ * the path after the kernel folds `.`, `..` and repeated slashes, so
+ * `/dev/./stdin`, `//dev/stdin` and `/dev/../dev/stdin` are the same file:
+ * the operand is normalised before STDIN_PATH sees it. A relative operand
+ * cannot be resolved here (`cd /dev && source stdin`), so one that ends in
+ * `stdin` or `fd/N` is treated as stdin and refused as unreadable text.
+ */
+function isStdinOperand(a) {
+    const n = posix.normalize(a);
+    return STDIN_PATH.test(n) || (!n.startsWith('/') && /(?:^|\/)(?:stdin|fd\/\d+)$/.test(n));
+}
+
+/**
  * The text a source of stdin runs: the segment's here-string or heredoc, or
  * what a literal echo/printf, or a cat of a here-string or heredoc, pipes in.
  * Undefined when the text cannot be read here (a `<` file, any other pipe,
@@ -3086,7 +3099,7 @@ function sourcedStdinWords(words, operands) {
     // wins in bash: any `<file` on the line, or an operand naming another
     // descriptor (/dev/fd/3), means the text sourced is not the one written.
     if (words.stdinFrom !== undefined) return undefined;
-    if (operands.some((a) => !STDIN_FD0.test(a))) return undefined;
+    if (operands.some((a) => !STDIN_FD0.test(posix.normalize(a)))) return undefined;
     const texts = [words.heredocBody, words.hereString].filter((t) => t !== undefined);
     if (texts.length) return texts.join('\n');
     const f = words.pipedFrom;
@@ -3121,7 +3134,9 @@ function blockUnreadableSourcedStdin(shown) {
     return block(
         `Blocked: \`${shown}\` runs, in this shell, text read from stdin or an open descriptor that this hook cannot ` +
             'read, so none of its rules see the commands in it. Write the commands on the line itself, or source ' +
-            'a here-string (`source /dev/stdin <<<\'cmd\'`) so its text is checked as eval text is.'
+            'a here-string whose text has no `$` or backtick (`source /dev/stdin <<<\'cmd\'`) so its text is checked ' +
+            'as eval text is. A `$` or backtick is refused even inside quotes, because the hook reads the text after ' +
+            'the quotes are removed.'
     );
 }
 

@@ -2710,6 +2710,17 @@ const redirectBlocked = [
     ['. /dev/fd/3 3<x.sh <<<"echo hi"', 'that this hook cannot read'],
     ['source /dev/fd/3 <<<"echo hi"', 'that this hook cannot read'],
     ['. /dev/fd/3 3<.env', 'that this hook cannot read'],
+    // other spellings of the same stdin path (#291): the kernel folds `.`, `..` and repeated slashes
+    ['echo "git diff HEAD >.env" | source /dev/./stdin', 'truncated whatever git then prints'],
+    ['echo "git diff HEAD >.env" | source //dev/stdin', 'truncated whatever git then prints'],
+    ['echo "git diff HEAD >.env" | source /dev//stdin', 'truncated whatever git then prints'],
+    ['echo "git diff HEAD >.env" | source /dev/../dev/stdin', 'truncated whatever git then prints'],
+    ['source /proc/self/./fd/0 <<<"git diff HEAD >.env"', 'truncated whatever git then prints'],
+    ['echo "git diff HEAD >.env" | source ../../dev/stdin', 'that this hook cannot read'],
+    ['cd /dev && source stdin <<<"echo hi"', 'that this hook cannot read'],
+    ['cd /proc/self && . fd/0 <<<"echo hi"', 'that this hook cannot read'],
+    ['source /dev/./fd/3 <<<"echo hi"', 'that this hook cannot read'],
+    ['source /dev/stdin <<\'EOF\'\necho $HOME\nEOF', 'even inside quotes'],
     ['source /proc/self/fd/0', 'that this hook cannot read'],
     // the whole reason, not only its opening words
     [
