@@ -1069,6 +1069,10 @@ const hostAllowed = [
     'docker run --rm -it -w /src --name e2e -e SRC=/src -v "$PWD":/src:ro,Z debian:12 true',
     "git ls-files '*.sh' | xargs grep -n set",
     'ls tests | xargs -n1 wc -l',
+    // every other command xargs may run, read-only whatever words it gains
+    ...['egrep -n set', 'fgrep -n set', 'cat', 'ls', 'head -1', 'tail -1', 'sort', 'uniq', 'echo', "printf '%s\\n'", 'true'].map(
+        (command) => `ls tests | xargs ${command}`
+    ),
     'podman run --rm -v ./tests:/t:ro,Z debian:12 true',
     'podman run --rm -v "${PWD}/tests":/t:ro,Z debian:12 true',
     'podman run --rm -v myvol:/data debian:12 true',
@@ -2472,6 +2476,11 @@ const checkerSecretBlocked = [
     ['SHELLCHECK_OPTS=../x shellcheck scripts/x.sh', OUTSIDE_CHECKER],
     ["SHELLCHECK_OPTS='-x ~/.pypirc' shellcheck scripts/x.sh", OUTSIDE_CHECKER],
     ['SHELLCHECK_OPTS="$X" shellcheck scripts/x.sh', 'expands before shellcheck reads it'],
+    // bash appends a += value with no separator: shellcheck gets -xa (#298)
+    ['SHELLCHECK_OPTS=-x SHELLCHECK_OPTS+=a shellcheck scripts/x.sh', CHECK_SOURCED],
+    ['SHELLCHECK_OPTS+=-x SHELLCHECK_OPTS+=a shellcheck scripts/x.sh', CHECK_SOURCED],
+    // over-refused: each assigned value is vetted on its own, also one a later = replaces
+    ['SHELLCHECK_OPTS+=-a SHELLCHECK_OPTS=-x shellcheck scripts/x.sh', CHECK_SOURCED],
     // set anywhere else, it reaches a later shellcheck unseen
     ['export SHELLCHECK_OPTS=-a; shellcheck scripts/x.sh', SETS_SHELLCHECK_OPTS],
     ['SHELLCHECK_OPTS=-a; export SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
@@ -2482,6 +2491,24 @@ const checkerSecretBlocked = [
     ['export "${n}=-a"', SETS_SHELLCHECK_OPTS],
     ['declare -x `echo X`=-a', SETS_SHELLCHECK_OPTS],
     ['env SHELLCHECK_OPTS=-a bash -n scripts/x.sh', SETS_SHELLCHECK_OPTS],
+    // each builtin that sets a variable it names, with SHELLCHECK_OPTS only as that name
+    ['typeset -n r=SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['local SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['readonly SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['mapfile SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['readarray SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['getopts a SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['wait -p SHELLCHECK_OPTS', SETS_SHELLCHECK_OPTS],
+    ['for SHELLCHECK_OPTS in -a; do shellcheck scripts/x.sh; done', SETS_SHELLCHECK_OPTS],
+    ['select SHELLCHECK_OPTS in -a; do shellcheck scripts/x.sh; done', SETS_SHELLCHECK_OPTS],
+    ["let 'SHELLCHECK_OPTS += 1'", SETS_SHELLCHECK_OPTS],
+    // a subscript of any length, and -v with its name attached
+    ['SHELLCHECK_OPTS[$i]=-a', SETS_SHELLCHECK_OPTS],
+    ['SHELLCHECK_OPTS[0]=-a', SETS_SHELLCHECK_OPTS],
+    ['printf -vSHELLCHECK_OPTS %s -a', SETS_SHELLCHECK_OPTS],
+    // a name built from an expansion in a later operand, or after a literal prefix
+    ['export X=1 "$n=-a"', SETS_SHELLCHECK_OPTS],
+    ['export "X$n=-a"', SETS_SHELLCHECK_OPTS],
     // xargs adds operands read at run time, which no rule here sees
     ["xargs shellcheck <<<'../x'", 'xargs shellcheck'],
     ['echo ~/.pypirc | xargs shellcheck', 'xargs shellcheck'],
@@ -2546,8 +2573,21 @@ const checkerSecretAllowed = [
     'shellcheck --color=always scripts/x.sh',
     // SHELLCHECK_OPTS in front of shellcheck is read as its arguments are
     "SHELLCHECK_OPTS='-x -e SC1091' shellcheck scripts/x.sh",
+    // a later = replaces what += built before it, and another variable is not shellcheck's options (#298)
+    'SHELLCHECK_OPTS+=-x SHELLCHECK_OPTS=a shellcheck scripts/x.sh',
+    'X=-a shellcheck scripts/x.sh',
     // the bare name is only searched for
     'grep -rn SHELLCHECK_OPTS docs',
+    // printf without -v prints the name, and a longer name is another variable
+    "printf '%s\\n' SHELLCHECK_OPTS",
+    'OLD_SHELLCHECK_OPTS=-x',
+    // an expansion in a loop's word list, a wait job or an option sets no variable it names
+    'for f in $FILES; do echo "$f"; done',
+    'select f in $FILES; do echo "$f"; done',
+    'wait "$pid"',
+    'export -$o x=1',
+    // a shell without -n runs the script: the location rule of `bash -n` does not apply
+    'bash ../x.sh',
 ];
 
 // Redirections that reach git (#272): written on git itself, after a group
@@ -2718,6 +2758,15 @@ const redirectBlocked = [
     ['echo `cat x.sh` | source /dev/stdin', 'that this hook cannot read'],
     ["printf 'git diff HEAD >.env' | source /dev/stdin", 'that this hook cannot read'],
     ["echo -e 'git diff HEAD \\x3e.env' | source /dev/stdin", 'that this hook cannot read'],
+    // a `<file` beside the here-string is what fd 0 really reads
+    ['source /dev/stdin <<<"echo hi" <x.sh', 'that this hook cannot read'],
+    // a descriptor number of more than one digit
+    ['source /dev/fd/10 10<<<"git diff HEAD >.env"', 'that this hook cannot read'],
+    ['source /proc/self/fd/10 10<<<"echo hi"', 'that this hook cannot read'],
+    // a cd in one segment of the sourced text leaves the folder unknown for the rest of the line
+    ['source /dev/stdin <<<"cd /etc; true"; git diff -- a b', OUTSIDE],
+    // eval nested past the depth this hook follows counts as running git (fail closed)
+    [`${'eval '.repeat(10)}true >notes.txt`, EVAL_REDIRECT],
     // the whole reason, not only its opening words
     [
         '{ git diff HEAD; } >.env',
@@ -2785,6 +2834,13 @@ const redirectAllowed = [
     'source ./x.sh /dev/stdin',
     'source /dev/stdin <<<"echo hi"',
     'echo "echo hi" | . /dev/stdin',
+    // one heredoc is readable, and a path that only holds /dev/stdin is a file sourced by name
+    'source /dev/stdin <<EOF\necho hi\nEOF',
+    'source ./dev/stdin',
+    'source /dev/stdin/x',
+    // git only as a word, and an eval of an eval that runs no git, may write a file
+    '{ echo git; } >notes.txt',
+    'eval eval echo hi >out.txt',
 ];
 
 for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed, ...redirectAllowed]) {

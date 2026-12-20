@@ -115,7 +115,9 @@ The host rule and the tools around it:
   sources `.env` or a file outside the checkout no operand names
   (`shellcheck -x -a - <<<'source ./.env'`). `-x` alone is not refused.
   `SHELLCHECK_OPTS`, whose words shellcheck adds to its own arguments, is held
-  to the same rules when it is assigned in front of shellcheck, and refused
+  to the same rules when it is assigned in front of shellcheck (the value bash
+  builds, which joins a `+=` value on with no separator, and each assigned
+  value on its own), and refused
   when it is set anywhere else (a statement of its own, `export`, `declare`,
   `read`, `env` in front of another command), since it would reach a later
   shellcheck unseen. A test reads `.claude/settings.json` and refuses every pre-approved
