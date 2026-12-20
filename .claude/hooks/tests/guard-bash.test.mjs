@@ -2604,6 +2604,13 @@ const redirectBlocked = [
     ['git diff HEAD >.env', WRITES_ON_GIT],
     ['>.env git diff HEAD', WRITES_ON_GIT],
     ['git log -1 >>notes.txt', WRITES_ON_GIT],
+    // Any written path is refused, not only secret or hook files
+    // (atomic-image-builder#1056).
+    ['git log -1 >notes.txt', WRITES_ON_GIT],
+    ['git show HEAD >notes.txt', WRITES_ON_GIT],
+    ['git log -1 >.claude/hooks/guard-bash.mjs', WRITES_ON_GIT],
+    ['git log -1 >>.claude/hooks/guard-bash.mjs', WRITES_ON_GIT],
+    ['git show HEAD~1:.claude/hooks/guard-bash.mjs >.claude/hooks/guard-bash.mjs', WRITES_ON_GIT],
     ['coproc git diff HEAD >.env', WRITES_ON_GIT],
     ['git log --stdin <.env', READS_ON_GIT],
     ['git log --stdin <~/.git-credentials', READS_ON_GIT],
