@@ -942,13 +942,24 @@ function shellcheckOptsRefusal(segments) {
 /**
  * The SHELLCHECK_OPTS words assigned in front of shellcheck (`=` and `+=`,
  * also through env), vetted with the rules its own arguments follow.
+ * `assignments` holds the segment's NAME=value words in the order written.
+ * bash appends a `+=` value with no separator, so
+ * `SHELLCHECK_OPTS=-x SHELLCHECK_OPTS+=a` hands shellcheck `-xa` (#298): the
+ * value bash builds is vetted, and every assigned value on its own too, so a
+ * value a later `=` replaces is still refused (that can only refuse more).
  */
-function checkShellcheckOpts(inlineEnv, state) {
-    const value = ['SHELLCHECK_OPTS', 'SHELLCHECK_OPTS+']
-        .filter((name) => Object.hasOwn(inlineEnv, name))
-        .map((name) => inlineEnv[name])
-        .join(' ');
-    const words = value.split(/\s+/).filter(Boolean);
+function checkShellcheckOpts(assignments, state) {
+    const values = [];
+    let built = '';
+    for (const word of assignments) {
+        const eq = word.indexOf('=');
+        const name = word.slice(0, eq);
+        if (name !== 'SHELLCHECK_OPTS' && name !== 'SHELLCHECK_OPTS+') continue;
+        const value = word.slice(eq + 1);
+        values.push(value);
+        built = name === 'SHELLCHECK_OPTS' ? value : built + value;
+    }
+    const words = [...values, built].join(' ').split(/\s+/).filter(Boolean);
     if (!words.length) return null;
     return checkSecretFileRead('shellcheck', words, undefined, true) ?? checkCheckerOutside('shellcheck', words, undefined, state) ?? checkCheckSourced(words);
 }
@@ -2363,6 +2374,9 @@ function checkSegment(words, state) {
     const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
     let w = words.slice();
     const inlineEnv = {};
+    // The same NAME=value words in the order written: inlineEnv keeps only the
+    // last value of each name, and bash builds a `+=` value from the ones before it.
+    const assignments = [];
     // A chdir wrapper (`env -C DIR`) moves the command out of the shell's directory.
     let chdir = false;
     // Set once the segment runs through xargs: xargs appends words it reads at
@@ -2373,6 +2387,7 @@ function checkSegment(words, state) {
             if (isAssignment(w[0])) {
                 const eq = w[0].indexOf('=');
                 inlineEnv[w[0].slice(0, eq)] = w[0].slice(eq + 1);
+                assignments.push(w[0]);
             }
             // `function NAME { CMD; }`: the body follows the name. `coproc NAME { CMD; }`
             // names a compound command; `coproc CMD` runs CMD.
@@ -2500,6 +2515,7 @@ function checkSegment(words, state) {
             if (isAssignment(x)) {
                 const eq = x.indexOf('=');
                 inlineEnv[x.slice(0, eq)] = x.slice(eq + 1);
+                assignments.push(x);
             }
         }
         // The `time` keyword also runs a statement of assignments alone, which set
@@ -2732,7 +2748,7 @@ function checkSegment(words, state) {
             checkSecretFileRead(cmd, args, stdinFrom, true) ??
             checkCheckerOutside(cmd, args, stdinFrom, here) ??
             checkCheckSourced(args) ??
-            checkShellcheckOpts(inlineEnv, here)
+            checkShellcheckOpts(assignments, here)
         );
     }
     if (SHELLS.has(cmd)) {
