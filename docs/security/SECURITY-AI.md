@@ -147,9 +147,9 @@ Git commands that could run a program, or read or write a file:
   `containers/auth.json`, `.aws/credentials`, `.kube/config`,
   `gcloud/application_default_credentials.json` and `git/credentials`, git's
   credential store under the XDG config folder).
-- **Redirection:** a redirection that writes a path on git (`git diff HEAD
-  >.env`, `>.env git diff HEAD`: the shell truncates the file before git
-  runs), and an input redirection on git from a file outside the checkout, a
+- **Redirection:** a redirection that writes any path on git, not only a
+  secret or hook file (`git diff HEAD >.env`, `>.env git diff HEAD`,
+  `git log -1 >notes.txt`: the shell truncates the file before git runs), and an input redirection on git from a file outside the checkout, a
   word bash rewrites, a descriptor (`<&3`) or a file that can hold secrets
   (`git log --stdin <.env`, `git log --stdin <~/.git-credentials`; git prints
   each line it cannot read as a revision). The same redirections written after
