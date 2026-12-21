@@ -245,6 +245,13 @@
             "original": "a.length === 1",
             "replacement": "false",
             "reason": "leadingCIndex: not a weakening. Only a lone `-` or `+` reaches it. A lone `-` ends a shell's options like `--`; with the check gone the scan reads on, and the next word is the script file name in real bash, so a later `-c` it finds is that file name (`bash -n - -c x .env` reads a file named -c, not .env). A lone `+` under -n is refused first by the +n check, and without -n bash is not pre-approved. The secret-file skip it allows only covers a read bash does not make."
+        },
+        {
+            "file": ".claude/hooks/guard-bash.mjs",
+            "mutator": "Regex",
+            "original": "/^-[BEIOPRSbdqsuvx]*m([\\s\\S]*)$/",
+            "replacement": "/^-[BEIOPRSbdqsuvx]*m([\\s\\S]*)/",
+            "reason": "Equivalent in pythonModule(): `[\\s\\S]*` matches every character, newline included, and is greedy, so the group always runs to the end of the word and `$` holds wherever the pattern matches. Matches and captures are the same with or without it."
         }
     ]
 }

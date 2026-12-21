@@ -2598,7 +2598,9 @@ const checkerSecretAllowed = [
 // whole shell by an exec, also from an eval string or a trap action.
 const WRITES_ON_GIT = 'opens that file for writing before git starts';
 const READS_ON_GIT = 'git reading its input from';
-const WRITES_ON_RUNNER = 'a pre-approved check would overwrite it';
+// The refusal names the runner it found, so each row pins that name as well as the reason.
+const WRITES_ON_RUNNER = (runner) =>
+    `on \`${runner}\`: the shell opens that file for writing before ${runner} starts, so a pre-approved check would overwrite it`;
 const AFTER_GROUP = 'ends a group holding git';
 const EXEC_OPENS = 'opens that input for the shell itself';
 const SEVERAL_INPUTS = 'one of several input redirections';
@@ -2620,16 +2622,31 @@ const redirectBlocked = [
     ['git log -1 1<>notes.txt', WRITES_ON_GIT],
     ['git log -1 2<>notes.txt', WRITES_ON_GIT],
     // a write on a pre-approved checker or test command (#302)
-    ['shellcheck --version >.claude/hooks/guard-bash.mjs', WRITES_ON_RUNNER],
-    ['shellcheck --version >notes.txt', WRITES_ON_RUNNER],
-    ['shellcheck x.sh 1<>notes.txt', WRITES_ON_RUNNER],
-    ['python3 -m pytest --version >.claude/hooks/guard-bash.mjs', WRITES_ON_RUNNER],
-    ['python3 -m coverage report >notes.txt', WRITES_ON_RUNNER],
-    ['pytest -q >notes.txt', WRITES_ON_RUNNER],
-    ['ruff check . >notes.txt', WRITES_ON_RUNNER],
-    ['bash -n x.sh 2>notes.txt', WRITES_ON_RUNNER],
-    ["node --test '.claude/hooks/tests/*.test.mjs' >notes.txt", WRITES_ON_RUNNER],
-    ['node scripts/check-policies.mjs >notes.txt', WRITES_ON_RUNNER],
+    ['shellcheck --version >.claude/hooks/guard-bash.mjs', WRITES_ON_RUNNER('shellcheck')],
+    ['shellcheck --version >notes.txt', WRITES_ON_RUNNER('shellcheck')],
+    ['shellcheck x.sh 1<>notes.txt', WRITES_ON_RUNNER('shellcheck')],
+    ['python3 -m pytest --version >.claude/hooks/guard-bash.mjs', WRITES_ON_RUNNER('python3 -m pytest')],
+    ['python3 -m coverage report >notes.txt', WRITES_ON_RUNNER('python3 -m coverage')],
+    ['coverage report >notes.txt', WRITES_ON_RUNNER('coverage')],
+    ['pytest -q >notes.txt', WRITES_ON_RUNNER('pytest')],
+    ['ruff check . >notes.txt', WRITES_ON_RUNNER('ruff')],
+    ['tests/e2e/run.sh >notes.txt', WRITES_ON_RUNNER('run.sh')],
+    // the module of a python command line, in every spelling pythonModule() reads
+    ['python3 -m _pytest >notes.txt', WRITES_ON_RUNNER('python3 -m _pytest')],
+    ['python3 -mpytest >notes.txt', WRITES_ON_RUNNER('python3 -m pytest')],
+    ['python3 -Bm pytest >notes.txt', WRITES_ON_RUNNER('python3 -m pytest')],
+    // a shell under -n, alone or inside a cluster of letters
+    ['bash -n x.sh 2>notes.txt', WRITES_ON_RUNNER('bash -n')],
+    ['bash -en x.sh >notes.txt', WRITES_ON_RUNNER('bash -n')],
+    ['bash -nx x.sh >notes.txt', WRITES_ON_RUNNER('bash -n')],
+    // node under --test (alone, as --test-NAME or as --test=VALUE) or running the policy checker
+    ["node --test '.claude/hooks/tests/*.test.mjs' >notes.txt", WRITES_ON_RUNNER('node --test')],
+    ['node --test >notes.txt', WRITES_ON_RUNNER('node --test')],
+    ['nodejs --test x.test.mjs >notes.txt', WRITES_ON_RUNNER('nodejs --test')],
+    ['node --test-reporter=spec x.test.mjs >notes.txt', WRITES_ON_RUNNER('node --test')],
+    ['node --test=x x.test.mjs >notes.txt', WRITES_ON_RUNNER('node --test')],
+    ['node scripts/check-policies.mjs >notes.txt', WRITES_ON_RUNNER('node scripts/check-policies.mjs')],
+    ['node --no-warnings scripts/check-policies.mjs --quiet >notes.txt', WRITES_ON_RUNNER('node scripts/check-policies.mjs')],
     ['coproc git diff HEAD >.env', WRITES_ON_GIT],
     ['git log --stdin <.env', READS_ON_GIT],
     ['git log --stdin <~/.git-credentials', READS_ON_GIT],
@@ -2811,6 +2828,18 @@ const redirectAllowed = [
     // a descriptor form or /dev/null on a pre-approved checker writes no file (#302)
     'shellcheck install-dns-failover.sh 2>&1',
     'python3 -m pytest --version >/dev/null',
+    // a command that only looks like a pre-approved runner writes where it likes (#302)
+    'python3 dns-upstream-probe.py -m pytest >notes.txt',
+    'python3 - -m pytest >notes.txt',
+    'python3 -- -m pytest >notes.txt',
+    'python3 -W-xm pytest >notes.txt',
+    'python3 "-mfoo bar" -m pytest >notes.txt',
+    'python3 -m unittest >notes.txt',
+    'echo -n hi >notes.txt',
+    'echo --test >notes.txt',
+    'bash -c true -n1 >notes.txt',
+    'bash -c true --in >notes.txt',
+    'node x.mjs >notes.txt',
     'git log --stdin <revs.txt',
     '{ git log -1; } 2>&1',
     '( git log -1 ) 2>&1',
@@ -2916,6 +2945,18 @@ test('a redirection refusal on git says why and what to do instead (#272)', () =
         const r = run(command);
         assert.equal(r.status, 2, command);
         for (const part of parts) assert.ok(r.stderr.includes(part), `${command} should say "${part}": ${r.stderr}`);
+    }
+});
+
+test('a redirection refusal on a pre-approved runner says why and what to do instead (#302)', () => {
+    const r = run('shellcheck --version >notes.txt');
+    assert.equal(r.status, 2, r.stderr);
+    for (const part of [
+        'Blocked: `>notes.txt` (or `<>notes.txt`) on `shellcheck`: the shell opens that file for writing before shellcheck starts, ',
+        'so a pre-approved check would overwrite it (`shellcheck --version >.claude/hooks/guard-bash.mjs` replaces the hook). ',
+        'Read the output on stdout, or pipe it (2>&1, >&2 and >/dev/null are not refused).',
+    ]) {
+        assert.ok(r.stderr.includes(part), `should say "${part}": ${r.stderr}`);
     }
 });
 
