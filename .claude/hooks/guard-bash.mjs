@@ -95,7 +95,13 @@
 //     (`{ eval git diff HEAD; } >.env`); the same redirection on a `source
 //     /dev/stdin` whose text runs git (#291); and several input redirections on one piece
 //     of a line that runs git or an exec, when any of them is unsafe
-//     (`git log --stdin <.env 3<revs.txt`).
+//     (`git log --stdin <.env 3<revs.txt`). A read-write `<>` counts as a
+//     write (`git log -1 1<>notes.txt`).
+//   - a redirection that writes a path on a pre-approved checker or test
+//     command (shellcheck, ruff, pytest, coverage, `bash -n`, `node --test`,
+//     the policy checker, tests/e2e/run.sh): `shellcheck --version
+//     >.claude/hooks/guard-bash.mjs` truncates the hook under an allow rule
+//     meant for a read-only check (#302).
 //   - `git log` and `git show` from a shell or wrapper that has left the
 //     checkout (cd, pushd, `env -C`, a session directory outside it), also
 //     inside a substitution, unless `git -C` brings git back inside: they
@@ -2572,6 +2578,12 @@ function checkSegment(words, state) {
     // anything it changes stays inside it, as in a real subshell.
     const nested = () => Object.create(here);
     const env = { ...(state.exportedEnv ?? {}), ...inlineEnv };
+    // A write redirection on a pre-approved checker or test command; see approvedRunnerRedirectRefusal().
+    const runner = approvedRunner(cmd, args);
+    if (runner !== null) {
+        const written = approvedRunnerRedirectRefusal(runner, words.outs);
+        if (written) return written;
+    }
 
     // A nameref (`declare -n r=GIT_CONFIG_COUNT`) makes a later `unset r`
     // remove the variable it points to, and `unset r` itself looks harmless.
@@ -3008,6 +3020,56 @@ function gitRedirectRefusal(outs, stdinFrom) {
         );
     }
     return null;
+}
+
+/** The module a python command line runs with -m (`-m pytest`, `-mpytest`, `-Bm pytest`), or null. */
+function pythonModule(args) {
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (!a.startsWith('-') || a === '-' || a === '--') return null;
+        const cluster = /^-[BEIOPRSbdqsuvx]*m([\s\S]*)$/.exec(a);
+        if (cluster) return cluster[1] === '' ? (args[i + 1] ?? null) : cluster[1];
+    }
+    return null;
+}
+
+/**
+ * The name of the pre-approved checker or test command a segment runs, or
+ * null: shellcheck, ruff, pytest and coverage (also through `python -m`), a
+ * shell under -n (`bash -n`), `node --test`, the policy checker and the
+ * container test harness. Their allow rules let them run with no prompt, so
+ * a write redirection on one would write a file under that approval.
+ */
+function approvedRunner(cmd, args) {
+    if (cmd === 'shellcheck' || cmd === 'ruff' || cmd === 'coverage' || cmd === 'run.sh' || isPytest(cmd)) return cmd;
+    if (SHELLS.has(cmd) && args.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a))) return `${cmd} -n`;
+    if (isPython(cmd)) {
+        const module = pythonModule(args);
+        return module === 'pytest' || module === '_pytest' || module === 'coverage' ? `${cmd} -m ${module}` : null;
+    }
+    if (cmd === 'node' || cmd === 'nodejs') {
+        if (args.some((a) => a === '--test' || a.startsWith('--test-') || a.startsWith('--test='))) return `${cmd} --test`;
+        if (args.some((a) => basename(a) === 'check-policies.mjs')) return `${cmd} ${args.find((a) => basename(a) === 'check-policies.mjs')}`;
+    }
+    return null;
+}
+
+/**
+ * A write redirection on a pre-approved checker or test command
+ * (`shellcheck --version >.claude/hooks/guard-bash.mjs`, `python3 -m pytest
+ * --version >notes.txt`, also through `<>`, which opens the file read-write).
+ * The shell opens the file before the command starts, so the allow rule that
+ * approves a read-only check would let it truncate or overwrite any file,
+ * the hook script included. As on git, any written path is refused.
+ */
+function approvedRunnerRedirectRefusal(runner, outs) {
+    const written = (outs ?? []).find(writesPath);
+    if (written === undefined) return null;
+    return block(
+        `Blocked: \`>${written}\` (or \`<>${written}\`) on \`${runner}\`: the shell opens that file for writing before ` +
+            `${runner} starts, so a pre-approved check would overwrite it (\`shellcheck --version >.claude/hooks/guard-bash.mjs\` ` +
+            `replaces the hook). ${WRITE_ADVICE}`
+    );
 }
 
 /**
