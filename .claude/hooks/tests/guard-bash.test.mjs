@@ -2598,6 +2598,7 @@ const checkerSecretAllowed = [
 // whole shell by an exec, also from an eval string or a trap action.
 const WRITES_ON_GIT = 'opens that file for writing before git starts';
 const READS_ON_GIT = 'git reading its input from';
+const WRITES_ON_RUNNER = 'a pre-approved check would overwrite it';
 const AFTER_GROUP = 'ends a group holding git';
 const EXEC_OPENS = 'opens that input for the shell itself';
 const SEVERAL_INPUTS = 'one of several input redirections';
@@ -2614,6 +2615,21 @@ const redirectBlocked = [
     ['git log -1 >.claude/hooks/guard-bash.mjs', WRITES_ON_GIT],
     ['git log -1 >>.claude/hooks/guard-bash.mjs', WRITES_ON_GIT],
     ['git show HEAD~1:.claude/hooks/guard-bash.mjs >.claude/hooks/guard-bash.mjs', WRITES_ON_GIT],
+    // <> opens the file read-write, so it is a write too (#302)
+    ['git log -1 1<>.claude/hooks/guard-bash.mjs', WRITES_ON_GIT],
+    ['git log -1 1<>notes.txt', WRITES_ON_GIT],
+    ['git log -1 2<>notes.txt', WRITES_ON_GIT],
+    // a write on a pre-approved checker or test command (#302)
+    ['shellcheck --version >.claude/hooks/guard-bash.mjs', WRITES_ON_RUNNER],
+    ['shellcheck --version >notes.txt', WRITES_ON_RUNNER],
+    ['shellcheck x.sh 1<>notes.txt', WRITES_ON_RUNNER],
+    ['python3 -m pytest --version >.claude/hooks/guard-bash.mjs', WRITES_ON_RUNNER],
+    ['python3 -m coverage report >notes.txt', WRITES_ON_RUNNER],
+    ['pytest -q >notes.txt', WRITES_ON_RUNNER],
+    ['ruff check . >notes.txt', WRITES_ON_RUNNER],
+    ['bash -n x.sh 2>notes.txt', WRITES_ON_RUNNER],
+    ["node --test '.claude/hooks/tests/*.test.mjs' >notes.txt", WRITES_ON_RUNNER],
+    ['node scripts/check-policies.mjs >notes.txt', WRITES_ON_RUNNER],
     ['coproc git diff HEAD >.env', WRITES_ON_GIT],
     ['git log --stdin <.env', READS_ON_GIT],
     ['git log --stdin <~/.git-credentials', READS_ON_GIT],
@@ -2792,6 +2808,9 @@ const redirectAllowed = [
     'git log -1 2>&1',
     'git log -1 >&2',
     'git diff HEAD >/dev/null',
+    // a descriptor form or /dev/null on a pre-approved checker writes no file (#302)
+    'shellcheck install-dns-failover.sh 2>&1',
+    'python3 -m pytest --version >/dev/null',
     'git log --stdin <revs.txt',
     '{ git log -1; } 2>&1',
     '( git log -1 ) 2>&1',

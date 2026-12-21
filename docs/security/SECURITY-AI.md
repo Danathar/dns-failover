@@ -169,7 +169,13 @@ Git commands that could run a program, or read or write a file:
   <.env 3<revs.txt`), since bash applies every one. An `exec` that opens such an
   input for the whole shell (`exec <.env`, `exec 3<.env`), also inside an
   `eval` string or a `trap` action, since every
-  later command inherits it. `2>&1`, `>&2`, `>/dev/null` and `</dev/null` are
+  later command inherits it. A read-write `<>` counts as a write (`git log -1
+  1<>notes.txt`). A redirection that writes any path is refused on the other
+  pre-approved checker and test commands too (shellcheck, ruff, pytest and
+  coverage, also through `python3 -m`, `bash -n`, `node --test`, the policy
+  checker, `tests/e2e/run.sh`): `shellcheck --version
+  >.claude/hooks/guard-bash.mjs` would replace the hook under an allow rule
+  meant for a read-only check. `2>&1`, `>&2`, `>/dev/null` and `</dev/null` are
   not refused.
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
   can print a line of the file.
