@@ -140,6 +140,10 @@
 //     inside the project. PYTEST_*, COVERAGE_* and PYTHON* variables (inline
 //     or exported) other than a short no-op list are refused: PYTEST_ADDOPTS /
 //     PYTEST_PLUGINS inject `-p`, PYTHONPATH / PYTHONSTARTUP load code.
+//   - a write redirection on shellcheck, `bash -n` or pytest (`shellcheck
+//     --version >.claude/hooks/guard-bash.mjs` truncates the hook before the
+//     checker starts), whatever the file. The reader counts a read-write open
+//     (`1<>FILE`, `2<>FILE`) as a write, so git is refused that too.
 //   - python (any version) with a protected script as an operand, or with
 //     `-c` code that names one (see below) or api.tailscale.com.
 //   Host-modifying commands
@@ -1687,7 +1691,9 @@ function checkPython(cmd, args, env, words, state) {
             : null;
     }
     if (module !== null) {
-        if (module === 'pytest' || module === '_pytest') return checkPytest(rest, env, state);
+        if (module === 'pytest' || module === '_pytest') {
+            return checkPytest(rest, env, state) ?? approvedWriteRefusal(`${cmd} -m ${module}`, words.outs);
+        }
         if (module === 'coverage') return checkCoverage(rest, env, state, words);
         if (PYTHON_READONLY_MODULES.has(module)) return null;
         if (PROTECTED_TEXT.test(module) || rest.some(isProtected)) {
@@ -2720,7 +2726,7 @@ function checkSegment(words, state) {
     }
     if (cmd === 'node' || cmd === 'nodejs') return checkNode(cmd, args, env);
     if (isPython(cmd)) return checkPython(cmd, args, env, words, here);
-    if (isPytest(cmd)) return checkPytest(args, env, here);
+    if (isPytest(cmd)) return checkPytest(args, env, here) ?? approvedWriteRefusal(cmd, words.outs);
     if (cmd === 'coverage') return checkCoverage(args, env, here, words);
     if (isChecker(w[0])) return checkUpstreamCheck(args, env, `Running ${w[0]}`);
     if (isProtected(w[0])) return blockProtected(`Running ${w[0]}`);
@@ -2748,7 +2754,8 @@ function checkSegment(words, state) {
             checkSecretFileRead(cmd, args, stdinFrom, true) ??
             checkCheckerOutside(cmd, args, stdinFrom, here) ??
             checkCheckSourced(args) ??
-            checkShellcheckOpts(assignments, here)
+            checkShellcheckOpts(assignments, here) ??
+            approvedWriteRefusal(cmd, words.outs)
         );
     }
     if (SHELLS.has(cmd)) {
@@ -2788,7 +2795,11 @@ function checkSegment(words, state) {
         }
         // A -c after the first operand is only a positional parameter: the operand
         // is the script file, read (and printed on a parse error) like any other.
-        if (scripts.length && leadingCIndex(args) !== -1) return null;
+        if (scripts.length && leadingCIndex(args) !== -1) {
+            // `bash -n -c true >.claude/hooks/guard-bash.mjs` still matches the pre-approved `bash -n`
+            // row, and the shell opens the file for writing before it starts, so refuse the write here too.
+            return args.some((a) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(a)) ? approvedWriteRefusal(`${cmd} -n`, words.outs) : null;
+        }
         // Without -c the shell reads its script from an operand or stdin, and
         // prints the lines it cannot parse, under `bash -n` with no prompt.
         // The stdin word is refused when bash expands it (`bash -n < .e*`).
@@ -2804,6 +2815,8 @@ function checkSegment(words, state) {
         if (syntaxOnly) {
             const outside = checkCheckerOutside(cmd, args, stdinFrom, here);
             if (outside) return outside;
+            const written = approvedWriteRefusal(`${cmd} -n`, words.outs);
+            if (written) return written;
         }
         const target = args.find(isProtected);
         if (!syntaxOnly && target !== undefined) return blockProtected(`\`${cmd} ${target}\``);
@@ -3008,6 +3021,23 @@ function gitRedirectRefusal(outs, stdinFrom) {
         );
     }
     return null;
+}
+
+/**
+ * A write redirection on a pre-approved command that is no git (shellcheck,
+ * `bash -n`, pytest). The shell opens the file for writing before the command
+ * starts, so `shellcheck --version >.claude/hooks/guard-bash.mjs` replaces the
+ * hook whatever the checker prints. No file name is exempt. The shared reader
+ * reports a read-write open (`1<>FILE`, `2<>FILE`) as a write too, since the
+ * command's output lands over the start of the file.
+ */
+function approvedWriteRefusal(what, outs) {
+    const written = (outs ?? []).find(writesPath);
+    if (written === undefined) return null;
+    return block(
+        `Blocked: \`>${written}\` on \`${what}\`: the shell opens that file for writing before the command starts, ` +
+            `so a pre-approved command must not write any file, the hook that gates Bash included. ${WRITE_ADVICE}`
+    );
 }
 
 /**

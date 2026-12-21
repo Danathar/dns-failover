@@ -2595,6 +2595,7 @@ const checkerSecretAllowed = [
 // whole shell by an exec, also from an eval string or a trap action.
 const WRITES_ON_GIT = 'opens that file for writing before git starts';
 const READS_ON_GIT = 'git reading its input from';
+const APPROVED_WRITE = 'so a pre-approved command must not write any file';
 const AFTER_GROUP = 'ends a group holding git';
 const EXEC_OPENS = 'opens that input for the shell itself';
 const SEVERAL_INPUTS = 'one of several input redirections';
@@ -2604,6 +2605,22 @@ const redirectBlocked = [
     ['git diff HEAD >.env', WRITES_ON_GIT],
     ['>.env git diff HEAD', WRITES_ON_GIT],
     ['git log -1 >>notes.txt', WRITES_ON_GIT],
+    // a read-write open truncates nothing but writes over the start of the file
+    ['git log -1 1<>notes.txt', WRITES_ON_GIT],
+    ['git log -1 2<>notes.txt', WRITES_ON_GIT],
+    ['git log -1 1<>.claude/hooks/guard-bash.mjs', WRITES_ON_GIT],
+    // a write redirection on a pre-approved command that is no git writes any file
+    ['shellcheck --version >notes.txt', APPROVED_WRITE],
+    ['shellcheck --version >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
+    ['shellcheck scripts/x.sh >>notes.txt', APPROVED_WRITE],
+    ['>notes.txt shellcheck scripts/x.sh', APPROVED_WRITE],
+    ['shellcheck scripts/x.sh 1<>notes.txt', APPROVED_WRITE],
+    ['bash -n scripts/x.sh >notes.txt', APPROVED_WRITE],
+    ['bash -n -c true >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
+    ['python3 -m pytest --version >.claude/hooks/guard-bash.mjs', APPROVED_WRITE],
+    ['python3 -m pytest -q >notes.txt', APPROVED_WRITE],
+    ['pytest -q >notes.txt', APPROVED_WRITE],
+    ['pytest -q 2<>notes.txt', APPROVED_WRITE],
     // Any written path is refused, not only secret or hook files
     // (atomic-image-builder#1056).
     ['git log -1 >notes.txt', WRITES_ON_GIT],
@@ -2786,6 +2803,12 @@ const redirectBlocked = [
 ];
 
 const redirectAllowed = [
+    // descriptor duplications and /dev/null write no file on a pre-approved command
+    'shellcheck scripts/x.sh 2>&1',
+    'shellcheck scripts/x.sh >/dev/null',
+    'bash -n scripts/x.sh 2>&1',
+    'python3 -m pytest -q 2>&1',
+    'python3 -m pytest -q >/dev/null 2>&1',
     'git log -1 2>&1',
     'git log -1 >&2',
     'git diff HEAD >/dev/null',
