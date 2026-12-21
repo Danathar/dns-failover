@@ -2576,6 +2576,9 @@ const checkerSecretAllowed = [
     // a later = replaces what += built before it, and another variable is not shellcheck's options (#298)
     'SHELLCHECK_OPTS+=-x SHELLCHECK_OPTS=a shellcheck scripts/x.sh',
     'X=-a shellcheck scripts/x.sh',
+    // with no SHELLCHECK_OPTS in front there are no option words to vet, so a file named
+    // by its full path inside the checkout stays allowed from a folder outside it
+    `cd /tmp && shellcheck ${PROJECT}/scripts/x.sh`,
     // the bare name is only searched for
     'grep -rn SHELLCHECK_OPTS docs',
     // printf without -v prints the name, and a longer name is another variable
