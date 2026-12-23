@@ -49,8 +49,11 @@
 //     fetch|pull|clone|ls-remote|archive, which run the named program;
 //     GIT_* / PAGER / EDITOR variables (inline or exported) other than
 //     identity and no-op pagers (GIT_EXTERNAL_DIFF=, GIT_TRACE=FILE, GIT_DIR=, ...).
-//     After `set -a` (or `set -o allexport`) a plain assignment of one of them
-//     counts as an export, as `declare -x` and `typeset -x` do.
+//     After `set -a` (or `set -o allexport`, `shopt -so allexport`, the same in
+//     an eval string, a `source /dev/stdin` text or a trap action, or a set word
+//     bash expands such as `set -$o`) a plain assignment of one of them counts
+//     as an export, as `declare -x` and `typeset -x` do, and read, printf -v,
+//     for, select, getopts, let, wait -p and `${NAME:=value}` are refused.
 //   - `git diff` naming a file that can hold secrets (.env, .env.*, .netrc,
 //     _netrc, .git-credentials, *.pem, *.key, *.priv, *.p12, *.pfx, *.jks,
 //     *.keystore, .npmrc, id_rsa and the other SSH private keys, any file under
@@ -2382,6 +2385,11 @@ function checkUnlistedProgram(w, inlineEnv, state) {
 function checkSegment(words, state) {
     spend();
     const { pipedFrom, stdinFrom, hereString, heredocBody } = words;
+    // `${NAME:=value}` (also `${NAME=value}`) assigns NAME wherever it is
+    // expanded, and under `set -a` exports it: `: ${GIT_EXTERNAL_DIFF:=./x}`.
+    if (state.allexport && [...words, hereString, heredocBody].some((a) => typeof a === 'string' && /\$\{[^}]*=/.test(a))) {
+        return blockAllexportSetter('${NAME:=value}');
+    }
     let w = words.slice();
     const inlineEnv = {};
     // The same NAME=value words in the order written: inlineEnv keeps only the
@@ -2581,8 +2589,24 @@ function checkSegment(words, state) {
     // A command run from another directory (env -C, or an earlier cd out of the project) is not "in the project".
     const here = chdir ? Object.assign(Object.create(state), { cwd: null }) : state;
     // Nested analysis (`bash -c '...'`, `eval`) sees this segment's directory, but
-    // anything it changes stays inside it, as in a real subshell.
-    const nested = () => Object.create(here);
+    // a directory change stays inside it, as in a real subshell. eval, source
+    // and a trap action run in this shell, so what turns allexport on in their
+    // text (`eval 'set -a'`) and what they export (`eval 'export GIT_X=y'`)
+    // holds for the rest of the line. Both are read so for every nested text,
+    // `bash -c` included, which only refuses more: the export map is shared,
+    // and allexport set on in a child is set on here, while `set +a` there
+    // leaves it as it is.
+    const nested = () => {
+        state.exportedEnv ??= {};
+        const child = Object.create(here);
+        Object.defineProperty(child, 'allexport', {
+            get: () => state.allexport,
+            set: (on) => {
+                if (on) state.allexport = true;
+            },
+        });
+        return child;
+    };
     const env = { ...(state.exportedEnv ?? {}), ...inlineEnv };
     // A write redirection on a pre-approved checker or test command; see approvedRunnerRedirectRefusal().
     const runner = approvedRunner(cmd, args);
@@ -2598,6 +2622,12 @@ function checkSegment(words, state) {
         const on = setsAllexport(args);
         if (on !== null) state.allexport = on;
     }
+    // `shopt -so allexport` (also `shopt -s -o allexport`) is `set -a` too.
+    if (cmd === 'shopt' && shoptSetsAllexport(args)) state.allexport = true;
+    // Under `set -a` the variable a builtin other than an assignment or
+    // declare sets is exported as well: `read`, `printf -v`, `for`, `getopts`
+    // and the rest below. Their names are not followed, so they are refused.
+    if (state.allexport && setsVariable(cmd, args)) return blockAllexportSetter(cmd);
 
     // A nameref (`declare -n r=GIT_CONFIG_COUNT`) makes a later `unset r`
     // remove the variable it points to, and `unset r` itself looks harmless.
@@ -3064,22 +3094,64 @@ function recordExported(state, name, value) {
  * is (null), read as bash's getopt reads it: `-a` or `-o allexport` turn it on,
  * `+a` or `+o allexport` off, a letter may stand in a cluster (`-ea`), and the
  * last one wins. `-o NAME` takes the next word, so `set -o errexit -a` is read
- * as two options. Options end at `--` or a word that is not one.
+ * as two options. Options end at `--` or a word that is not one. A word bash
+ * expands before set reads it (`set -$o`, `set $opts`, `set -o $name`, a
+ * glob or a brace) can turn it on: read as on.
  */
 function setsAllexport(args) {
     let on = null;
     for (let i = 0; i < args.length; i++) {
+        if (EXPANDED_WORD.test(args[i])) return true;
         const m = /^([-+])([a-zA-Z]+)$/.exec(args[i]);
         if (!m) break;
         if (m[2].includes('a')) on = m[1] === '-';
         if (m[2].includes('o')) {
             const next = args[i + 1];
             if (next === undefined || /^[-+]/.test(next)) continue;
+            if (EXPANDED_WORD.test(next)) return true;
             if (next === 'allexport') on = m[1] === '-';
             i++;
         }
     }
     return on;
+}
+
+// A word bash rewrites before a builtin reads it: a parameter or command
+// substitution, a glob a planted file name can match, or a brace expansion.
+const EXPANDED_WORD = /[$`*?[{]/;
+
+/**
+ * Whether `shopt ARGS` can turn allexport on: `-s` with `-o` (`shopt -so
+ * allexport`, `shopt -s -o allexport`) names a `set -o` option. Any word bash
+ * expands first (`shopt -so $name`) is read as turning it on. `shopt -uo
+ * allexport` is not read as turning it off, which only refuses more.
+ */
+function shoptSetsAllexport(args) {
+    if (args.some((a) => EXPANDED_WORD.test(a))) return true;
+    let flags = '';
+    let i = 0;
+    for (; i < args.length && /^-[a-zA-Z]+$/.test(args[i]); i++) flags += args[i].slice(1);
+    if (args[i] === '--') i++;
+    return flags.includes('s') && flags.includes('o') && args.slice(i).includes('allexport');
+}
+
+/**
+ * Whether a segment running `cmd ARGS` sets a variable by a builtin this hook
+ * does not follow under `set -a`: read, mapfile / readarray, `printf -v`,
+ * the loop variable of for / select, getopts, let and `wait -p`.
+ */
+function setsVariable(cmd, args) {
+    if (cmd === 'printf') return args.some((a) => a.startsWith('-v'));
+    if (cmd === 'wait') return waitNames(args).length > 0;
+    return ['read', 'mapfile', 'readarray', 'for', 'select', 'getopts', 'let'].includes(cmd);
+}
+
+function blockAllexportSetter(what) {
+    return block(
+        `Blocked: \`${what}\` after \`set -a\` (allexport) exports the variable it sets, and this hook does not ` +
+            'follow which one, so a later git could read a program or file from it. Turn allexport off first ' +
+            '(`set +a`), or set the variable with a plain NAME=value assignment.'
+    );
 }
 
 /**
