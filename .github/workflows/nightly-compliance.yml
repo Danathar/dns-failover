@@ -6,8 +6,9 @@ name: Nightly compliance
 # Debian 12 and 13, ruff, shellcheck, the policy-as-code checker, the node
 # script and hook tests, the container end-to-end test, and a compare of the
 # shared guard files (shell reader, gate-refusal corpus) with their originals.
-# On a scheduled failure it opens or updates ONE tracking issue in this
-# repository (GH_REPO below) and never closes it.
+# On a failure it opens or updates ONE tracking issue in this repository
+# (GH_REPO below). When a later run on main passes, scheduled or started by
+# hand, it closes that issue with a link to the green run.
 #
 # ruff and shellcheck are pinned to the same versions as ci.yml. A failure here
 # must mean main is broken under the gates that merged it, not that the runner
@@ -171,19 +172,22 @@ jobs:
           exit "$rc"
 
   report:
-    name: Open or update the tracking issue
+    name: Open, update or close the tracking issue
     needs: [unit, lint, policies, e2e, shared-guard-files]
-    if: ${{ always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    # Runs after every run: a failed one is reported, and a green one on main
+    # closes the open tracking issue. The step decides which.
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       issues: write
     steps:
-      - name: Open or update the tracking issue
+      - name: Open, update or close the tracking issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TITLE: 'Nightly compliance failing'
+          REF: ${{ github.ref }}
           UNIT: ${{ needs.unit.result }}
           LINT: ${{ needs.lint.result }}
           POLICIES: ${{ needs.policies.result }}
@@ -191,16 +195,38 @@ jobs:
           GUARD_FILES: ${{ needs.shared-guard-files.result }}
         run: |
           set -euo pipefail
+          results="$UNIT $LINT $POLICIES $E2E $GUARD_FILES"
+          case " $results " in
+            *" failure "*|*" cancelled "*) mode=report ;;
+            " success success success success success ") mode=close ;;
+            *) echo "Results were '$results': nothing failed and not everything passed. Nothing to do."; exit 0 ;;
+          esac
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # Only an issue the Actions bot opened under this title counts.
+          existing=$(gh issue list --repo "$GH_REPO" --state open --limit 1000 --json number,title,author \
+            --jq '[.[] | select(.title == env.TITLE and (.author.login == "app/github-actions" or .author.login == "github-actions[bot]" or .author.login == "github-actions"))][0].number // empty')
+          if [ "$mode" = close ]; then
+            # Every check passed. Only a run on main shows main is healthy again.
+            if [ "$REF" != "refs/heads/main" ]; then
+              echo "Passed on $REF. Only a run on main closes the tracking issue."
+            elif [ -n "$existing" ]; then
+              gh issue close --repo "$GH_REPO" "$existing" --reason completed \
+                --comment "Nightly compliance passed again: $run_url. Closing."
+            else
+              echo "Passed, and no tracking issue is open."
+            fi
+            exit 0
+          fi
           failed=""
           for pair in "unit tests:$UNIT" "ruff/shellcheck:$LINT" "policies and repo-meta tests:$POLICIES" "e2e:$E2E" "shared guard files:$GUARD_FILES"; do
             [ "${pair#*:}" = "success" ] || failed="$failed ${pair%%:*} (${pair#*:});"
           done
-          body=$(printf 'The nightly compliance run failed on %s.\n\nChecks that did not pass:%s\n\nRun: %s/%s/actions/runs/%s\n\nThis issue is not closed automatically; close it once the nightly is green.\n' \
-            "$(date -u +%Y-%m-%d)" "$failed" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
-          existing=$(gh issue list --repo "$GH_REPO" --state open --limit 1000 --json number,title,author \
-            --jq '[.[] | select(.title == env.TITLE and (.author.login == "app/github-actions" or .author.login == "github-actions[bot]" or .author.login == "github-actions"))][0].number // empty')
+          body=$(printf 'The nightly compliance run failed on %s.\n\nChecks that did not pass:%s\n\nRun: %s\n\nThis issue closes itself when the next run on main passes, scheduled or started by hand.\n' \
+            "$(date -u +%Y-%m-%d)" "$failed" "$run_url")
           if [ -n "$existing" ]; then
             gh issue comment --repo "$GH_REPO" "$existing" --body "$body"
           else
-            gh issue create --repo "$GH_REPO" --title "$TITLE" --body "$body"
+            # The marker tells the hive that this workflow closes the issue.
+            gh issue create --repo "$GH_REPO" --title "$TITLE" \
+              --body "$(printf '%s\n\n%s\n' "$body" '<!-- hive:closes-on-next-run -->')"
           fi
