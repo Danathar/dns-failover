@@ -178,9 +178,15 @@ Git commands that could run a program, or read or write a file:
   meant for a read-only check. The same write written after a group that holds
   one of them (`{ shellcheck --version; } >notes.txt`, a subshell, `if`, `for`,
   or a call of a function defined on that line) is refused as well. After
-  `set -a` (or `set -o allexport`) a plain assignment of a watched variable
-  (`GIT_EXTERNAL_DIFF=./helper`) counts as an export, as `declare -x` and
-  `typeset -x` do. `2>&1`, `>&2`, `>/dev/null` and `</dev/null` are
+  `set -a` (or `set -o allexport`, `shopt -so allexport`, the same inside an
+  `eval` string, a `source /dev/stdin` text or a `trap` action, or a `set`
+  word bash expands such as `set -$o` or `set $opts`) a plain assignment of a
+  watched variable (`GIT_EXTERNAL_DIFF=./helper`) counts as an export, as
+  `declare -x` and `typeset -x` do. An export inside an `eval` string holds for
+  the rest of the line too. Under `set -a` the other builtins that set a
+  variable (`read`, `printf -v`, `for`, `select`, `getopts`, `let`,
+  `wait -p`) and `${NAME:=value}` are refused, since the hook does not follow
+  which name they export. `2>&1`, `>&2`, `>/dev/null` and `</dev/null` are
   not refused.
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
   can print a line of the file.
