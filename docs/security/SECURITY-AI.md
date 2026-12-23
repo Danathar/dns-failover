@@ -175,7 +175,12 @@ Git commands that could run a program, or read or write a file:
   coverage, also through `python3 -m`, `bash -n`, `node --test`, the policy
   checker, `tests/e2e/run.sh`): `shellcheck --version
   >.claude/hooks/guard-bash.mjs` would replace the hook under an allow rule
-  meant for a read-only check. `2>&1`, `>&2`, `>/dev/null` and `</dev/null` are
+  meant for a read-only check. The same write written after a group that holds
+  one of them (`{ shellcheck --version; } >notes.txt`, a subshell, `if`, `for`,
+  or a call of a function defined on that line) is refused as well. After
+  `set -a` (or `set -o allexport`) a plain assignment of a watched variable
+  (`GIT_EXTERNAL_DIFF=/tmp/x`) counts as an export, as `declare -x` and
+  `typeset -x` do. `2>&1`, `>&2`, `>/dev/null` and `</dev/null` are
   not refused.
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
   can print a line of the file.

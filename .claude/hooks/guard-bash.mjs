@@ -49,6 +49,8 @@
 //     fetch|pull|clone|ls-remote|archive, which run the named program;
 //     GIT_* / PAGER / EDITOR variables (inline or exported) other than
 //     identity and no-op pagers (GIT_EXTERNAL_DIFF=, GIT_TRACE=FILE, GIT_DIR=, ...).
+//     After `set -a` (or `set -o allexport`) a plain assignment of one of them
+//     counts as an export, as `declare -x` and `typeset -x` do.
 //   - `git diff` naming a file that can hold secrets (.env, .env.*, .netrc,
 //     _netrc, .git-credentials, *.pem, *.key, *.priv, *.p12, *.pfx, *.jks,
 //     *.keystore, .npmrc, id_rsa and the other SSH private keys, any file under
@@ -101,7 +103,9 @@
 //     command (shellcheck, ruff, pytest, coverage, `bash -n`, `node --test`,
 //     the policy checker, tests/e2e/run.sh): `shellcheck --version
 //     >.claude/hooks/guard-bash.mjs` truncates the hook under an allow rule
-//     meant for a read-only check (#302).
+//     meant for a read-only check (#302); the same write after a group that
+//     holds one (`{ shellcheck --version; } >FILE`, a subshell, `if`, `for`,
+//     or a call of a function defined on that line) is refused too.
 //   - `git log` and `git show` from a shell or wrapper that has left the
 //     checkout (cd, pushd, `env -C`, a session directory outside it), also
 //     inside a substitution, unless `git -C` brings git back inside: they
@@ -2407,6 +2411,8 @@ function checkSegment(words, state) {
         if (subscripted && CONFIG_REACH_ENV.test(subscripted[1])) return blockConfigReach(w[0]);
         if (!w.length) {
             // Only assignments: they set shell variables, and an exported one keeps its export.
+            // After `set -a` every one is exported, as `export NAME=value` would (see setsAllexport()).
+            if (state.allexport) for (const k of Object.keys(inlineEnv)) recordExported(state, k, inlineEnv[k]);
             const name = Object.keys(inlineEnv).find((k) => k.includes('GIT_CONFIG'));
             if (name !== undefined) return blockSettingsEnvOverwrite(`${name}=${inlineEnv[name]}`);
             // `HOME=planted;` / `PATH=planted:$PATH;` reach every later git.
@@ -2585,6 +2591,14 @@ function checkSegment(words, state) {
         if (written) return written;
     }
 
+    // `set -a` (allexport) exports every variable assigned after it, so a plain
+    // `GIT_EXTERNAL_DIFF=/tmp/evil;` reaches a later git like an export. It stays
+    // exported after `set +a`, so only later assignments stop being recorded.
+    if (cmd === 'set') {
+        const on = setsAllexport(args);
+        if (on !== null) state.allexport = on;
+    }
+
     // A nameref (`declare -n r=GIT_CONFIG_COUNT`) makes a later `unset r`
     // remove the variable it points to, and `unset r` itself looks harmless.
     // Refuse a nameref whose target contains GIT_CONFIG or is not a plain
@@ -2610,14 +2624,15 @@ function checkSegment(words, state) {
             const name = eq === -1 ? a : a.slice(0, eq);
             // `export HOME=planted`, `declare -x PATH=planted:$PATH`.
             if (eq !== -1 && CONFIG_REACH_ENV.test(name)) return blockConfigReach(`${cmd} ${a}`);
-            const base = name.endsWith('+') ? name.slice(0, -1) : name;
-            if (/^(GIT_CONFIG_|GIT_SSH)/i.test(base) || WATCHED_ENV.test(base) || PYTHON_ENV.test(base)) {
-                (state.exportedEnv ??= {})[name] = eq === -1 ? null : a.slice(eq + 1);
-            }
+            recordExported(state, name, eq === -1 ? null : a.slice(eq + 1));
         }
         return null;
     }
     if (cmd === 'declare' || cmd === 'typeset' || cmd === 'local' || cmd === 'readonly') {
+        // Under `set -a` the variable these create is exported too.
+        if (state.allexport) {
+            for (const a of args) if (assignedName(a) !== null) recordExported(state, a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1));
+        }
         // `declare $v=0` sets the name $v holds: refused like `unset $v`.
         const op = args.find((a) => assignedName(a) !== null && removesSettingsEnv(assignedName(a)));
         if (op !== undefined) return blockSettingsEnvOverwrite(`${cmd} ${op}`);
@@ -3034,6 +3049,40 @@ function pythonModule(args) {
 }
 
 /**
+ * Record an exported variable the guard watches, as `export NAME=value` does;
+ * a null value means exported with a value this hook cannot read.
+ */
+function recordExported(state, name, value) {
+    const base = name.endsWith('+') ? name.slice(0, -1) : name;
+    if (/^(GIT_CONFIG_|GIT_SSH)/i.test(base) || WATCHED_ENV.test(base) || PYTHON_ENV.test(base)) {
+        (state.exportedEnv ??= {})[name] = value;
+    }
+}
+
+/**
+ * Whether `set ARGS` turns allexport on (true), off (false) or leaves it as it
+ * is (null), read as bash's getopt reads it: `-a` or `-o allexport` turn it on,
+ * `+a` or `+o allexport` off, a letter may stand in a cluster (`-ea`), and the
+ * last one wins. `-o NAME` takes the next word, so `set -o errexit -a` is read
+ * as two options. Options end at `--` or a word that is not one.
+ */
+function setsAllexport(args) {
+    let on = null;
+    for (let i = 0; i < args.length; i++) {
+        const m = /^([-+])([a-zA-Z]+)$/.exec(args[i]);
+        if (!m) break;
+        if (m[2].includes('a')) on = m[1] === '-';
+        if (m[2].includes('o')) {
+            const next = args[i + 1];
+            if (next === undefined || /^[-+]/.test(next)) continue;
+            if (next === 'allexport') on = m[1] === '-';
+            i++;
+        }
+    }
+    return on;
+}
+
+/**
  * The name of the pre-approved checker or test command a segment runs, or
  * null: shellcheck, ruff, pytest and coverage (also through `python -m`), a
  * shell under -n (`bash -n`), `node --test`, the policy checker and the
@@ -3100,14 +3149,18 @@ const EVAL_DEPTH_LIMIT = 8;
  * Whether a segment runs git, read through reserved words, assignments and
  * wrappers (commandWords()): itself, through a call of one of the shell
  * functions in `calls`, or through an eval whose text does, since eval runs
- * its text in this shell with the segment's redirections in place.
+ * its text in this shell with the segment's redirections in place. With
+ * `runners` set, a pre-approved checker or test command (approvedRunner())
+ * counts as git does: a write redirection reaches it through a group in the
+ * same way.
  */
-function runsGitOrCall(words, calls, depth = 0) {
+function runsGitOrCall(words, calls, depth = 0, runners = false) {
     const rest = commandWords(words);
     if (!rest.length) return false;
     if (basename(rest[0]) === 'git' || (calls?.size > 0 && calls.has(rest[0]))) return true;
+    if (runners && approvedRunner(basename(rest[0]), rest.slice(1)) !== null) return true;
     if (rest[0] !== 'eval') return false;
-    return depth >= EVAL_DEPTH_LIMIT || holdsGit(evalText(rest.slice(1)), calls, depth + 1);
+    return depth >= EVAL_DEPTH_LIMIT || holdsGit(evalText(rest.slice(1)), calls, depth + 1, runners);
 }
 
 /** The text eval runs from its arguments: a leading `--` ends eval's options and is not part of it. */
@@ -3115,10 +3168,16 @@ function evalText(args) {
     return (args[0] === '--' ? args.slice(1) : args).join(' ');
 }
 
-/** Whether a command text runs git in any of its segments, substitutions or eval texts. */
-function holdsGit(text, calls, depth = 0) {
+/**
+ * Whether a command text runs git (or, with `runners` set, a pre-approved
+ * checker or test command) in any of its segments, substitutions or eval texts.
+ */
+function holdsGit(text, calls, depth = 0, runners = false) {
     spend();
-    return tokenize(text).some((words) => runsGitOrCall(words, calls, depth)) || extractSubstitutions(text).some((t) => holdsGit(t, calls, depth));
+    return (
+        tokenize(text).some((words) => runsGitOrCall(words, calls, depth, runners)) ||
+        extractSubstitutions(text).some((t) => holdsGit(t, calls, depth, runners))
+    );
 }
 
 /**
@@ -3206,18 +3265,22 @@ function blockUnreadableSourcedStdin(shown) {
 }
 
 /**
- * The redirections written after the end of a group that holds git, read
+ * The redirections written after the end of a group that holds git or a
+ * pre-approved checker or test command (approvedRunner()), read
  * from `seg`, the segment the shared reader leaves for them. bash applies a
  * redirection written after `}`, the `)` of a subshell, `fi`, `done` or
  * `esac` to every command inside the group, so `{ git diff HEAD; } >.env`
  * truncates the file and `( git log --stdin ) <.env` prints its first line,
- * exactly as the plain forms do.
+ * exactly as the plain forms do. The same write after a group that holds
+ * `shellcheck --version` truncates the file under the allow rule for a
+ * read-only check, as the plain form does (`{ shellcheck --version; }
+ * >.claude/hooks/guard-bash.mjs`).
  */
 function groupRunRefusal(seg, closer) {
     const written = (seg.outs ?? []).find(writesPath);
     if (written !== undefined) {
         return block(
-            `Blocked: \`>${written}\` is written after the \`${closer}\` that ends a group holding git, and bash ` +
+            `Blocked: \`>${written}\` is written after the \`${closer}\` that ends a group holding git or a pre-approved check, and bash ` +
                 'applies a redirection written there to every command inside the group, so the file is opened for ' +
                 `writing and truncated before git runs (\`{ git diff HEAD; } >.env\`). ${WRITE_ADVICE}`
         );
@@ -3225,7 +3288,7 @@ function groupRunRefusal(seg, closer) {
     const target = seg.stdinFrom;
     if (target !== undefined && (unsafeInputTarget(target) || DUP_FD.test(target))) {
         return block(
-            `Blocked: \`<${target}\` is written after the \`${closer}\` that ends a group holding git, and bash hands ` +
+            `Blocked: \`<${target}\` is written after the \`${closer}\` that ends a group holding git or a pre-approved check, and bash hands ` +
                 'that input to every command inside the group, so git log --stdin prints its lines as it would with ' +
                 `the redirection written on git itself (\`( git log --stdin ) <.env\`). ${READ_ADVICE}`
         );
@@ -3299,7 +3362,7 @@ function keywordGroupRefusal(segments, substitutionsRunGit, calls) {
         // A substitution anywhere in the segment runs inside the group too (`{ x=$(git log --stdin); } <.env`).
         const substitution = seg.some((w) => /\$\(|`|\/dev\/fd\/N/.test(w));
         // An eval of git, or of a call of such a function, runs it inside the group too (`{ eval git diff HEAD; } >.env`).
-        if (stack.length && ((rest.length > 0 && runsGitOrCall(rest, calls)) || (substitution && substitutionsRunGit()))) {
+        if (stack.length && ((rest.length > 0 && runsGitOrCall(rest, calls, 0, true)) || (substitution && substitutionsRunGit()))) {
             for (const group of stack) group.git = true;
         }
         if (closed?.git) {
@@ -3330,7 +3393,7 @@ function subshellGroupRefusal(text, calls) {
         if (inDouble || c !== '(') return undefined;
         const end = closeParen(t, i + 1);
         const body = t.slice(i + 1, Math.max(i + 1, end - 1));
-        if (holdsGit(body, calls)) {
+        if (holdsGit(body, calls, 0, true)) {
             const run = tokenize(`: ${t.slice(end)}`)[0];
             if (run) found = groupRunRefusal(run, ')');
         }
@@ -3492,7 +3555,7 @@ function functionCallRefusal(command, segments, names) {
         if (written !== undefined || read) {
             return block(
                 `Blocked: \`${written !== undefined ? `>${written}` : `<${target}`}\` is written on a call to ` +
-                    `\`${name}\`, a shell function defined on a line that runs git, and bash applies it to every ` +
+                    `\`${name}\`, a shell function defined on a line that runs git or a pre-approved check, and bash applies it to every ` +
                     'command in the function, so `f() { git log --stdin; }; f <.env` prints the file as ' +
                     '`git log --stdin <.env` does and `f >.env` truncates it. ' +
                     `${written !== undefined ? WRITE_ADVICE : READ_ADVICE}`
@@ -3681,7 +3744,7 @@ export function checkCommand(command, state = {}) {
     // One set shared down the chain of child states, so a name an eval string or
     // trap action defines reaches the line that holds it.
     state.gitFunctions ??= new Set();
-    if (holdsGit(command, state.gitFunctions)) for (const name of functionNames(command)) state.gitFunctions.add(name);
+    if (holdsGit(command, state.gitFunctions, 0, true)) for (const name of functionNames(command)) state.gitFunctions.add(name);
     // Kept on the state too, so read, printf -v or a loop giving one a value is refused.
     const integers = integerNames(segments);
     state.integers = new Set(state.integers);
@@ -3718,11 +3781,11 @@ export function checkCommand(command, state = {}) {
     if (several) return several;
     // An eval string or trap action run above may have added git functions, so a
     // wrapper of this line that calls one is collected again before the check.
-    if (holdsGit(command, state.gitFunctions)) for (const name of functionNames(command)) state.gitFunctions.add(name);
+    if (holdsGit(command, state.gitFunctions, 0, true)) for (const name of functionNames(command)) state.gitFunctions.add(name);
     const called = functionCallRefusal(command, segments, state.gitFunctions);
     if (called) return called;
     let substitutionsRunGit;
-    const runGit = () => (substitutionsRunGit ??= substitutions.some((t) => holdsGit(t, state.gitFunctions)));
+    const runGit = () => (substitutionsRunGit ??= substitutions.some((t) => holdsGit(t, state.gitFunctions, 0, true)));
     const grouped = keywordGroupRefusal(segments, runGit, state.gitFunctions) ?? subshellGroupRefusal(command, state.gitFunctions);
     if (grouped) return grouped;
     // A substitution may run after a cd on the same line (`cd /tmp; x=$(git
