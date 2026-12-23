@@ -312,6 +312,12 @@ permits nothing: `AGENTS.md` and this policy still apply.
   (`--jq env`), which can print a token.
 - `git blame --contents FILE` and `skopeo inspect --registries-conf FILE`, which
   read the file they name.
+- `bats` pointed outside the checkout: the shell test runner sources every test
+  file it is given and a `--setup-suite-file`, and writes reports into the
+  folder `-o`, `--output` or `--gather-test-outputs-in` names. The shared table
+  refuses each of those outside the checkout, but no allow row here covers
+  `bats`, so the hook does not refuse them and the corpus test does not run
+  those rows.
 - One of the host rule's scripts named directly behind a program the hook has no
   rule for (`setarch x86_64 ./tailscale-dns-failover/monitor.py`).
 - Many commands run from outside the checkout, such as `git status` after a

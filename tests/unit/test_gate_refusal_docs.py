@@ -44,6 +44,7 @@ CLASS_KEYWORDS = {
     "push": ("git push", "--prune"),
     "redirection": ("redirection",),
     "shell expansion": ("substitution", "brace expansion", "tilde", "$'...'"),
+    "test runner file option": ("bats", "--setup-suite-file", "--gather-test-outputs-in"),
     "unlisted program": ("setarch",),
     "wrapper": ("wrapper",),
     "write through git": ("--output=",),
