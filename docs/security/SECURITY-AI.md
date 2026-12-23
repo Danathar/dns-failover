@@ -179,7 +179,7 @@ Git commands that could run a program, or read or write a file:
   one of them (`{ shellcheck --version; } >notes.txt`, a subshell, `if`, `for`,
   or a call of a function defined on that line) is refused as well. After
   `set -a` (or `set -o allexport`) a plain assignment of a watched variable
-  (`GIT_EXTERNAL_DIFF=/tmp/x`) counts as an export, as `declare -x` and
+  (`GIT_EXTERNAL_DIFF=./helper`) counts as an export, as `declare -x` and
   `typeset -x` do. `2>&1`, `>&2`, `>/dev/null` and `</dev/null` are
   not refused.
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
