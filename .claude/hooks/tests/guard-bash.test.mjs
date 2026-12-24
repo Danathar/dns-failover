@@ -151,6 +151,13 @@ const allowed = [
     // still leaves lines that set no watched variable alone (#311, #312)
     "eval 'set -a'; x=1; git log -1",
     'shopt -so allexport; x=1; git log -1',
+    // a child shell's own options count, not the $ or -a in its script or after it
+    "bash -a -c 'x=1; git log -1'",
+    `bash -c 'x=$y; GIT_TRACE=notes.txt; git log -1'`,
+    "bash -c 'GIT_TRACE=notes.txt; git log -1' -a",
+    "bash -e -c 'GIT_TRACE=notes.txt; git log -1'",
+    "bash --norc -c 'GIT_TRACE=notes.txt; git log -1'",
+    "bash -a -c 'x=1'; GIT_TRACE=notes.txt; git log -1",
     'shopt -s extglob; GIT_TRACE=notes.txt; git log -1',
     'shopt -so errexit; GIT_TRACE=notes.txt; git log -1',
     'set -- "$@"; GIT_TRACE=notes.txt; git log -1',
@@ -441,6 +448,29 @@ const blocked = [
     ["eval \"eval 'set -a'\"; GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD", 'GIT_EXTERNAL_DIFF'],
     ["eval 'export GIT_EXTERNAL_DIFF=./x.sh'; git diff HEAD~1 HEAD", 'GIT_EXTERNAL_DIFF'],
     ["set -a; eval 'GIT_EXTERNAL_DIFF=./x.sh'; git diff HEAD~1 HEAD", 'GIT_EXTERNAL_DIFF'],
+    // a child shell started with allexport on, its text given by -c or on stdin
+    ["bash -a -c 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    ["bash -c -a 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    ["bash --norc -ea -c 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    ["bash -o allexport -c 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    ["o=a; bash -$o -c 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    ["bash -a <<< 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    // variables that make a pre-approved command run another file first
+    ['LD_PRELOAD=./x.so git status', 'LD_PRELOAD'],
+    ['LD_PRELOAD+=./x.so shellcheck x.sh', 'LD_PRELOAD'],
+    ['env LD_LIBRARY_PATH=./lib shellcheck x.sh', 'LD_LIBRARY_PATH'],
+    ['LD_AUDIT=./x.so bash -n x.sh', 'LD_AUDIT'],
+    ['LD_PRELOAD=./x.so python3 -m pytest', 'LD_PRELOAD'],
+    ['export LD_PRELOAD=./x.so; shellcheck x.sh', 'LD_PRELOAD'],
+    ['set -a; LD_PRELOAD=./x.so; ruff check .', 'LD_PRELOAD'],
+    ["BASH_ENV=./x node --test '.claude/hooks/tests/*.test.mjs'", 'BASH_ENV'],
+    ['BASH_ENV=./x node scripts/check-policies.mjs', 'BASH_ENV'],
+    ['BASH_ENV+=./x tests/e2e/run.sh', 'BASH_ENV'],
+    ['export BASH_ENV=./x; tests/e2e/run.sh', 'BASH_ENV'],
+    // RUFF_OUTPUT_FILE is --output-file: it writes over the file it names
+    ['RUFF_OUTPUT_FILE=.claude/hooks/guard-bash.mjs ruff check .', 'RUFF_OUTPUT_FILE'],
+    ['RUFF_OUTPUT_FILE+=notes.txt ruff check .', 'RUFF_OUTPUT_FILE'],
+    ['export RUFF_OUTPUT_FILE=notes.txt; ruff check .', 'RUFF_OUTPUT_FILE'],
     // shopt -o names the set options, so `shopt -so allexport` is `set -a` (#311)
     ['shopt -so allexport; GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
     ['shopt -s -o allexport; GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
@@ -2692,6 +2722,12 @@ const redirectBlocked = [
     ['pytest -q >notes.txt', WRITES_ON_RUNNER('pytest')],
     ['ruff check . >notes.txt', WRITES_ON_RUNNER('ruff')],
     ['tests/e2e/run.sh >notes.txt', WRITES_ON_RUNNER('run.sh')],
+    // bash applies a redirection on eval or source to the check its text runs
+    ["eval 'shellcheck --version' >.claude/hooks/guard-bash.mjs", EVAL_REDIRECT],
+    ['eval shellcheck --version >notes.txt', EVAL_REDIRECT],
+    ["eval 'bash -n x.sh' 2>notes.txt", EVAL_REDIRECT],
+    ["eval 'shellcheck -' <.env", EVAL_REDIRECT],
+    ["source /dev/stdin <<< 'shellcheck --version' >notes.txt", 'written on a source whose text runs git or a pre-approved check'],
     // the module of a python command line, in every spelling pythonModule() reads
     ['python3 -m _pytest >notes.txt', WRITES_ON_RUNNER('python3 -m _pytest')],
     ['python3 -mpytest >notes.txt', WRITES_ON_RUNNER('python3 -m pytest')],
@@ -2899,6 +2935,14 @@ const redirectAllowed = [
     // a descriptor form or /dev/null on a pre-approved checker writes no file (#302)
     'shellcheck install-dns-failover.sh 2>&1',
     'python3 -m pytest --version >/dev/null',
+    "eval 'shellcheck --version' 2>&1",
+    "eval 'echo hi' >notes.txt",
+    // a variable that loads code is weighed only on git and the pre-approved checks
+    'LD_LIBRARY_PATH=./lib ./prog',
+    'MY_BASH_ENV=./x shellcheck x.sh',
+    'BASH_ENVIRONMENT=./x shellcheck x.sh',
+    'RUFF_OUTPUT_FORMAT=github ruff check .',
+    'RUFF_OUTPUT_FILE=notes.txt shellcheck x.sh',
     // a command that only looks like a pre-approved runner writes where it likes (#302)
     'python3 dns-upstream-probe.py -m pytest >notes.txt',
     'python3 - -m pytest >notes.txt',
