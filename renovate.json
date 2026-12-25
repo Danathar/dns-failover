@@ -24,5 +24,24 @@
       ],
       "dependencyDashboardApproval": true
     }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.yml$/"],
+      "matchStrings": [
+        "RUFF_VERSION: (?<currentValue>\\d+\\.\\d+\\.\\d+)",
+        "ruff==(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "ruff",
+      "datasourceTemplate": "pypi"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.yml$/"],
+      "matchStrings": ["@stryker-mutator/core@(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "@stryker-mutator/core",
+      "datasourceTemplate": "npm"
+    }
   ]
 }

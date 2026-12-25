@@ -168,6 +168,19 @@ const allowed = [
     "eval 'set -e'; read x <<< 1; git log -1",
     'for i in 1 2; do echo $i; done; GIT_TRACE=notes.txt; git log -1',
     ': ${x:=1}; git log -1',
+    // the watched variable stays unexported: none of these turns allexport on
+    'ls -a; GIT_TRACE=notes.txt; git log -1',
+    'set -e; GIT_TRACE=notes.txt; git log -1',
+    'set +a; GIT_TRACE=notes.txt; git log -1',
+    'set -o pipefail; GIT_TRACE=notes.txt; git log -1',
+    "eval 'set +a'; GIT_TRACE=notes.txt; git log -1",
+    'shopt -o allexport; GIT_TRACE=notes.txt; git log -1',
+    'declare GIT_TRACE=notes.txt; git log -1',
+    // an exported value is read without its name, so a harmless pager stays harmless
+    'export GIT_PAGER=cat; git log -1',
+    'set -a; declare GIT_PAGER=cat; git log -1',
+    // wait without -p sets no variable
+    'set -a; sleep 1 & wait; git log -1',
     'PAGER=cat git diff',
     'GIT_EDITOR=true git rebase --continue',
     'GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@example.com git commit -m msg',
@@ -441,6 +454,12 @@ const blocked = [
     ["bash -c 'set -a; GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
     ['set -a; declare GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
     ['set -a; GIT_TRACE=notes.txt; git log -1', 'GIT_TRACE'],
+    // a later set that does not name allexport leaves it on
+    ['set -a; set -e; GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
+    // -o with no name after it does not take the next option as one
+    ['set -o -a; GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
+    ['set -a; PAGER=./x.sh; git log -1', 'PAGER'],
+    ['set -a; PAGER+=./x.sh; git log -1', 'PAGER'],
     // eval, source and a trap action run in this shell: a `set -a` or an export
     // in their text holds for the rest of the line (#311)
     ["eval 'set -a'; GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD", 'GIT_EXTERNAL_DIFF'],
@@ -519,6 +538,14 @@ const blocked = [
     ['set -a; : ${GIT_EXTERNAL_DIFF:=./x.sh}; git diff HEAD~1 HEAD', 'exports the variable it sets'],
     ['set -a; x=${GIT_EXTERNAL_DIFF=./x.sh}; git diff HEAD~1 HEAD', 'exports the variable it sets'],
     ["eval 'set -a'; read GIT_EXTERNAL_DIFF <<< ./x.sh; git diff HEAD~1 HEAD", 'exports the variable it sets'],
+    ['set -a; printf -vGIT_EXTERNAL_DIFF ./x.sh; git diff HEAD~1 HEAD', 'exports the variable it sets'],
+    ['set -a; select GIT_EXTERNAL_DIFF in ./x.sh; do break; done; git diff HEAD~1 HEAD', 'exports the variable it sets'],
+    ['set -a; getopts a GIT_TRACE; git log -1', 'exports the variable it sets'],
+    ['set -a; let GIT_TRACE=1; git log -1', 'exports the variable it sets'],
+    ['set -a; sleep 1 & wait -n -p GIT_TRACE; git log -1', 'exports the variable it sets'],
+    // the refusal names the form and says how to go on
+    ['set -a; : ${x:=1}; git log -1', '`${NAME:=value}` after `set -a`'],
+    ['set -a; read x; git log -1', 'Turn allexport off first (`set +a`)'],
     ['declare -x GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
     ['typeset -x GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD', 'GIT_EXTERNAL_DIFF'],
     ['GIT_PAGER=./x.sh git log', 'GIT_PAGER'],
@@ -2784,7 +2811,9 @@ const redirectBlocked = [
     ['{ bash -n x.sh; } >.claude/hooks/guard-bash.mjs', AFTER_GROUP],
     ['{ python3 -m pytest --version; } >.claude/hooks/guard-bash.mjs', AFTER_GROUP],
     ['{ x=$(shellcheck --version); } >notes.txt', AFTER_GROUP],
+    ['{ x=$(date); y=$(shellcheck --version); } >notes.txt', AFTER_GROUP],
     ['f() { shellcheck --version; }; f >.claude/hooks/guard-bash.mjs', FUNCTION_CALL],
+    ["f() { shellcheck --version; }; eval 'f >notes.txt'", FUNCTION_CALL],
     ['coproc git diff HEAD >.env', WRITES_ON_GIT],
     ['git log --stdin <.env', READS_ON_GIT],
     ['git log --stdin <~/.git-credentials', READS_ON_GIT],
@@ -2994,6 +3023,8 @@ const redirectAllowed = [
     '( shellcheck --version ) 2>&1',
     '{ shellcheck --version; } >/dev/null',
     '{ echo hi; } >out.txt; shellcheck --version',
+    '{ x=$(date); } >notes.txt',
+    '( echo hi ) >out.txt',
     '{ echo hi; } >out.txt; git log -1',
     'while read -r rev; do git log -1; done <revs.txt',
     'coproc git log -1',
