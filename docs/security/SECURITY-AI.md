@@ -193,8 +193,8 @@ Git commands that could run a program, or read or write a file:
 - **Variable that loads code or writes a file:** `LD_PRELOAD`, `LD_AUDIT`,
   `LD_LIBRARY_PATH` (any `LD_*`) and `BASH_ENV`, inline or exported, on git or
   on a pre-approved checker or test command. They run another file inside the
-  approved command. A variable written in front of `eval` or a child shell
-  counts for what its text runs. `RUFF_OUTPUT_FILE` on ruff writes the report over the file
+  approved command. A variable written in front of `eval`, a child shell,
+  `flock -c`, `find -exec` or `watch` counts for what it runs. `RUFF_OUTPUT_FILE` on ruff writes the report over the file
   it names, as `--output-file` does.
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
   can print a line of the file.

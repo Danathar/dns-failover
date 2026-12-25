@@ -472,6 +472,20 @@ const blocked = [
     // SHELLOPTS turns allexport on in a child shell
     ["env SHELLOPTS=allexport bash -c 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
     ["export SHELLOPTS=allexport; bash -c 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    // -s reads stdin whatever operands follow, and --rcfile takes a value
+    ["bash -s x <<< 'git diff --output=notes.txt HEAD'", '--output'],
+    ["echo 'git diff --output=notes.txt HEAD' | bash -es x", '--output'],
+    ["bash --rcfile x <<< 'git diff --output=notes.txt HEAD'", '--output'],
+    ["bash --init-file x <<< 'git diff --output=notes.txt HEAD'", '--output'],
+    // a variable in front of flock -c, find -exec or watch reaches the inner command
+    ["GIT_EXTERNAL_DIFF=./x flock lk -c 'git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    ['GIT_EXTERNAL_DIFF=./x find . -exec git diff HEAD~1 HEAD \\;', 'GIT_EXTERNAL_DIFF'],
+    ["LD_PRELOAD=./x.so watch 'git log -1'", 'LD_PRELOAD'],
+    // zsh and ksh take -o's option name attached, so the next word is the script
+    ["zsh -c -oerrexit 'git diff --output=notes.txt HEAD'", '--output'],
+    ["ksh -c -oerrexit 'git diff --output=notes.txt HEAD'", '--output'],
+    ["zsh -c -oerrexit 'sudo id'", 'sudo'],
+    ["ksh -c -oerrexit 'git push --force'", 'push'],
     // variables that make a pre-approved command run another file first
     ['LD_PRELOAD=./x.so git status', 'LD_PRELOAD'],
     ['LD_PRELOAD+=./x.so shellcheck x.sh', 'LD_PRELOAD'],

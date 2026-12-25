@@ -2591,7 +2591,12 @@ function checkSegment(words, state) {
         // `watch CMD...` joins its words and runs them with `sh -c` (with -x it runs
         // them directly; the words are also looked through below, so both readings
         // are checked). `flock FILE -c CMD` runs CMD with `sh -c`.
-        const inner = () => Object.assign(Object.create(state), chdir ? { cwd: null } : {});
+        // A variable written in front is in the environment of that command, so
+        // it is recorded as exported, as for eval below.
+        const inner = () => {
+            for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
+            return Object.assign(Object.create(state), chdir ? { cwd: null } : {});
+        };
         if (cmd === 'watch') {
             const r = checkCommand(w.slice(idx).join(' '), inner());
             if (r) return r;
@@ -2838,7 +2843,7 @@ function checkSegment(words, state) {
         if (inner) return inner;
         return holdsGit(text, state.gitFunctions, 0, true) ? evalRedirectRefusal(words.outs, stdinFrom, 'a source') : null;
     }
-    if (cmd === 'find') return checkFindExec(args, here);
+    if (cmd === 'find') return checkFindExec(args, nested());
     if (cmd === 'shellcheck') {
         return (
             checkSecretFileRead(cmd, args, stdinFrom, true) ??
@@ -2879,6 +2884,10 @@ function checkSegment(words, state) {
             const c = args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
             const at = c === -1 ? -1 : args.findIndex((a, i) => i > c && !isOption(a, i));
             scripts = at === -1 ? [] : [args[at]];
+            // zsh and ksh take the option name attached (`-c -oerrexit 'cmd'`), so
+            // the word bash reads as -o's value is their script: check it too.
+            const plain = c === -1 ? undefined : args.slice(c + 1).find((a) => !a.startsWith('-'));
+            if (plain !== undefined && plain !== args[at]) scripts.push(plain);
             // bash also reads its options from SHELLOPTS in its environment
             // (`env SHELLOPTS=allexport bash -c ...`); any value counts.
             armed = shellSetsAllexport(at === -1 ? args : args.slice(0, at)) || Object.keys(env).some((k) => SHELLOPTS_ENV.test(k));
@@ -2913,9 +2922,10 @@ function checkSegment(words, state) {
         }
         const target = args.find(isProtected);
         if (!syntaxOnly && target !== undefined) return blockProtected(`\`${cmd} ${target}\``);
-        // No script operand: the shell reads its program from stdin
-        // (`cat install.sh | bash`, `bash -s < install.sh`).
-        if (!syntaxOnly && args.every(isOption)) {
+        // No script operand, or -s, which makes the operands positional
+        // parameters: the shell reads its program from stdin
+        // (`cat install.sh | bash`, `bash -s x < install.sh`).
+        if (!syntaxOnly && (args.some((a) => /^-[a-zA-Z]*s[a-zA-Z]*$/.test(a)) || args.every(isOption))) {
             const feeders = [];
             for (let p = pipedFrom; p; p = p.pipedFrom) feeders.push(p);
             // `bash <<< "$(cat install.sh)"`: the here-string expands to the installer.
@@ -3190,11 +3200,13 @@ const SHELLOPTS_ENV = /^SHELLOPTS\+?$/;
 /**
  * Indexes of the words in a shell's arguments that are values of -o, +o, -O or
  * +O (`bash -o allexport`, `-co allexport`). Each such letter in a cluster
- * takes one of the following words, in order.
+ * takes one of the following words, in order. The word after --rcfile or
+ * --init-file is its value too.
  */
 function shellOptionValues(args) {
     const values = new Set();
     for (let i = 0; i < args.length; i++) {
+        if (!values.has(i) && (args[i] === '--rcfile' || args[i] === '--init-file')) values.add(i + 1);
         if (values.has(i) || !/^[-+][a-zA-Z]+$/.test(args[i])) continue;
         let next = i + 1;
         for (const letter of args[i].slice(1)) if (letter === 'o' || letter === 'O') values.add(next++);
