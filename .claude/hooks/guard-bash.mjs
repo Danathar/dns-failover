@@ -2457,6 +2457,8 @@ function checkSegment(words, state) {
             for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
             state.functionCalls.seen = true;
         }
+        // Any function of the line may run gh, so a GH_REPO in front of the call counts for all of them.
+        if (state.functions.has(w[0])) forgetGhRepo(state, inlineEnv);
         // `GIT_CONFIG_COUNT[0]=0` is an assignment too (isAssignment() reads no subscript).
         // `NAME[0]=x` sets NAME itself, and it keeps its export.
         const element = w.length ? /^(\w+)\[[^=]*\]\+?=/.exec(w[0]) : null;
@@ -2613,6 +2615,7 @@ function checkSegment(words, state) {
         // it is recorded as exported, as for eval below.
         const inner = () => {
             for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
+            forgetGhRepo(state, inlineEnv);
             return Object.assign(Object.create(state), chdir ? { cwd: null } : {});
         };
         if (cmd === 'watch') {
@@ -2654,11 +2657,13 @@ function checkSegment(words, state) {
     // leaves it as it is. A variable written in front of the command
     // (`LD_PRELOAD=x eval 'git log'`) is in the environment of what its text
     // runs, so it is recorded as exported, and stays so for the rest of the
-    // line, which only refuses more.
+    // line, which only refuses more. A GH_REPO naming another repository, in front
+    // of the command or set in its text, is treated the same way (forgetGhRepo()).
     const nested = () => {
         state.exportedEnv ??= {};
         for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
-        const child = Object.create(here);
+        forgetGhRepo(state, inlineEnv);
+        const child = Object.assign(Object.create(here), { nestedText: true });
         Object.defineProperty(child, 'allexport', {
             get: () => state.allexport,
             set: (on) => {
@@ -2724,6 +2729,8 @@ function checkSegment(words, state) {
             const eq = a.indexOf('=');
             const name = eq === -1 ? a : a.slice(0, eq);
             if (name === 'GH_REPO' || name === 'GH_REPO+') state.ghRepoExported = true;
+            // `eval 'export GH_REPO=other/x'` holds for the line around the eval too.
+            if (state.nestedText && eq !== -1) forgetGhRepo(state, { [name]: a.slice(eq + 1) });
             // `export HOME=planted`, `declare -x PATH=planted:$PATH`.
             if (eq !== -1 && CONFIG_REACH_ENV.test(name)) return blockConfigReach(`${cmd} ${a}`);
             recordExported(state, name, eq === -1 ? null : a.slice(eq + 1));
@@ -2762,7 +2769,8 @@ function checkSegment(words, state) {
         // `GH_REPO+=X gh ...` (an assignment the shared reader reads since akmods
         // 9d62f85) appends to a value this hook may not know: no known repository.
         const appended = Object.hasOwn(inlineEnv, 'GH_REPO+') && inlineEnv['GH_REPO+'] !== '';
-        const envRepo = appended ? null : (inlineEnv.GH_REPO ?? state.exportedGhRepo ?? null);
+        const exportedRepo = state.functionCalls.ghRepoUnknown ? null : state.exportedGhRepo;
+        const envRepo = appended ? null : (inlineEnv.GH_REPO ?? exportedRepo ?? null);
         return checkGh(args, envRepo);
     }
     // `unset GIT_CONFIG_COUNT` removes the settings env for every later command,
@@ -3189,6 +3197,20 @@ function recordExported(state, name, value) {
 }
 
 /**
+ * A GH_REPO in `env` (names to values, null for one this hook cannot read) that
+ * does not name this repository reaches commands read apart from it: the body of
+ * a function it is set in front of, or the line around an eval text that sets it
+ * (#326). The repository an `export GH_REPO=` gave is then unknown for the rest
+ * of the line, and naming this one again restores nothing. The flag is on the
+ * object the child states share, so it holds outside the text that set it.
+ */
+function forgetGhRepo(state, env) {
+    for (const [key, value] of Object.entries(env)) {
+        if (key === 'GH_REPO+' || (key === 'GH_REPO' && !isTarget(value ?? ''))) state.functionCalls.ghRepoUnknown = true;
+    }
+}
+
+/**
  * A shell assignment to a name that is already exported changes what later
  * commands read: `export GIT_PAGER=cat; GIT_PAGER=./x`. A null value is one
  * this hook cannot read. `key` may end in `+`, for `+=`.
@@ -3196,6 +3218,7 @@ function recordExported(state, name, value) {
 function reassignExported(state, key, value) {
     const name = key.endsWith('+') ? key.slice(0, -1) : key;
     if (name === 'GH_REPO') {
+        if (state.nestedText) forgetGhRepo(state, { [key]: value });
         // Appended to, or set by a builtin: no known repository. Naming this
         // repository restores nothing: the assignment may be in a function
         // that is never called, or local to one.
@@ -3962,6 +3985,11 @@ export function checkCommand(command, state = {}) {
     const startCwd = state.cwd;
     // One object shared down the chain of child states, as gitFunctions is.
     state.functionCalls ??= {};
+    const ghRepoWasUnknown = state.functionCalls.ghRepoUnknown;
+    // Every function defined on the line, shared the same way: gitFunctions leaves
+    // out those of a line that runs only gh.
+    state.functions ??= new Set();
+    for (const name of functionNames(command)) state.functions.add(name);
     // Functions defined on a line that runs git, kept on the state so an eval
     // string or trap action of this line, which is read apart, still knows them (#272).
     // One set shared down the chain of child states, so a name an eval string or
@@ -3982,7 +4010,7 @@ export function checkCommand(command, state = {}) {
     if (written) return written;
     const substitutions = extractSubstitutions(command);
     // Taken before the substitutions are read: a call inside one records exports too.
-    const exportsText = () => JSON.stringify({ ...state.exportedEnv });
+    const exportsText = () => JSON.stringify([state.exportedEnv ?? {}, state.functionCalls.ghRepoUnknown]);
     const exportedBefore = exportsText();
     for (const sub of substitutions) {
         const r = checkCommand(sub, state);
@@ -3999,7 +4027,10 @@ export function checkCommand(command, state = {}) {
     // A function body is written before the call, so it was read above without the
     // variables set in front of the call or exported after the definition
     // (`f() { git diff; }; GIT_EXTERNAL_DIFF=x f`). Read the line again with them.
-    if (state.functionCalls.seen && Object.keys(state.exportedEnv ?? {}).length) {
+    // The same when this text made the GH_REPO repository unknown (forgetGhRepo());
+    // if it was unknown before, the first reading knew, so nesting does not repeat the work.
+    const ghRepoForgotten = state.functionCalls.ghRepoUnknown && !ghRepoWasUnknown;
+    if (ghRepoForgotten || (state.functionCalls.seen && Object.keys(state.exportedEnv ?? {}).length)) {
         const again = Object.assign(Object.create(state), { cwd: startCwd });
         for (const words of segments) {
             state.line = command;
