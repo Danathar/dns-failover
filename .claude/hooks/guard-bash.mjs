@@ -4068,6 +4068,11 @@ export function checkCommand(command, state = {}) {
     if (assigned) return assigned;
     const written = checkWrittenAssignments(command, state.integers);
     if (written) return written;
+    // Read before the rules below, which refuse some of these lines for a reason that
+    // hides the real one: `PS4[0]='$(./x)'` looks like a command name that could be cd,
+    // and the text of `printf -v PS4 %s '$(./x)'` like a hidden variable name.
+    const tracePrompt = tracePromptRefusal(command, segments);
+    if (tracePrompt) return tracePrompt;
     const substitutions = extractSubstitutions(command);
     // Taken before the substitutions are read: a call inside one records exports too.
     const exportsText = () => JSON.stringify([state.exportedEnv ?? {}, state.functionCalls.ghRepoUnknown]);
@@ -4114,8 +4119,6 @@ export function checkCommand(command, state = {}) {
     }
     const shellcheckOpts = shellcheckOptsRefusal(segments);
     if (shellcheckOpts) return shellcheckOpts;
-    const tracePrompt = tracePromptRefusal(command, segments);
-    if (tracePrompt) return tracePrompt;
     const several = multipleInputRefusal(command);
     if (several) return several;
     // An eval string or trap action run above may have added git functions, so a
