@@ -126,6 +126,10 @@ The host rule and the tools around it:
 - `gh` writes that do not name `Danathar/dns-failover` (section 6), including
   changing `gh api` calls to other paths, unknown `gh` command groups, GraphQL
   mutations, and a new pull request without `--base main` and `--head <branch>`.
+  A `GH_REPO` naming another repository, set in front of a call to a shell
+  function defined on the line, of `eval` or of a child shell, or set inside
+  their text, leaves the exported one unknown for the rest of the line, so each
+  `gh` write there must name the repository itself.
 - A `git push` that forces, mirrors, deletes a remote ref (`--delete`, `-d`,
   `:branch`, `--prune`), uses `--repo`, or does not name the remote `origin`;
   and `git remote` or `git config` changes that could redirect a push or its

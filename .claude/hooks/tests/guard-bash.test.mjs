@@ -3515,3 +3515,66 @@ test('a reassigned exported GH_REPO is the repository gh is checked against', ()
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);
     }
 });
+
+test('a GH_REPO that reaches a function call or an eval leaves the repository unknown', () => {
+    const here = 'Danathar/dns-failover';
+    const write = 'gh pr comment 1 -b x';
+    for (const rest of [
+        // the three rows of #326
+        `f() { ${write}; }; GH_REPO=evil/x f`,
+        `GH_REPO=evil/x eval '${write}'`,
+        `eval 'GH_REPO=evil/x'; ${write}`,
+        // other ways to write the call
+        `function f { ${write}; }; GH_REPO=evil/x f`,
+        `f() { ${write}; }; GH_REPO+=x f`,
+        `f() { ${write}; }; if true; then GH_REPO=evil/x f; fi`,
+        `f() { ${write}; }; g() { f; }; GH_REPO=evil/x g`,
+        `f() { ${write}; }; GH_REPO=evil/x eval f`,
+        `f() { ${write}; }; GH_REPO=evil/x f; GH_REPO=${here} f`,
+        `f() { ${write}; }; x=$(GH_REPO=evil/x f)`,
+        `eval 'f() { ${write}; }'; GH_REPO=evil/x f`,
+        `eval 'f() { echo "$(${write})"; }; GH_REPO=evil/x f'`,
+        // other ways to set it in the text, or to run a text
+        `eval 'GH_REPO+=x'; ${write}`,
+        `eval 'export GH_REPO=evil/x'; ${write}`,
+        `eval 'export GH_REPO+=x'; ${write}`,
+        `eval 'declare GH_REPO=evil/x'; ${write}`,
+        `eval 'read GH_REPO <<< evil/x'; ${write}`,
+        `eval "eval 'GH_REPO=evil/x'"; ${write}`,
+        `f() { ${write}; }; eval 'GH_REPO=evil/x'; f`,
+        `eval 'GH_REPO=evil/x'; export GH_REPO=${here}; ${write}`,
+        `source /dev/stdin <<< 'GH_REPO=evil/x'; ${write}`,
+        `GH_REPO=evil/x bash -c '${write}'`,
+        `GH_REPO=evil/x flock /tmp/l -c '${write}'`,
+    ]) {
+        const command = `export GH_REPO=${here}; ${rest}`;
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.ok(r.stderr.includes('has no --repo'), `${command}: ${r.stderr}`);
+    }
+});
+
+test('a GH_REPO naming this repository, or not reaching gh, still allows a write here', () => {
+    const here = 'Danathar/dns-failover';
+    const write = 'gh pr comment 1 -b x';
+    for (const command of [
+        `export GH_REPO=${here}; f() { ${write}; }; f`,
+        `export GH_REPO=${here}; f() { ${write}; }; GH_REPO=${here} f`,
+        `export GH_REPO=${here}; f() { ${write}; }; OTHER=evil/x f`,
+        `export GH_REPO=${here}; eval '${write}'`,
+        `export GH_REPO=${here}; GH_REPO=${here} eval '${write}'`,
+        `export GH_REPO=${here}; eval 'GH_REPO=${here}'; ${write}`,
+        `export GH_REPO=${here}; eval 'export GH_REPO'; ${write}`,
+        `export GH_REPO=${here}; eval 'OTHER=evil/x'; ${write}`,
+        `export GH_REPO=${here}; GH_REPO=evil/x gh pr view 1; ${write}`,
+        // outside an eval, a later export is what gh reads
+        `GH_REPO=evil/x; export GH_REPO=${here}; ${write}`,
+        `export GH_REPO=evil/x; export GH_REPO=${here}; ${write}`,
+        // a target written on the command itself is still known
+        `f() { gh pr view 1; }; GH_REPO=evil/x f; ${write} --repo ${here}`,
+        `f() { gh pr view 1; }; GH_REPO=evil/x f; GH_REPO=${here} ${write}`,
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+});
