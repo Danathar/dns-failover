@@ -2449,9 +2449,9 @@ function checkSegment(words, state) {
         // front of it reaches what the body runs, so it is recorded as exported, and
         // checkCommand() reads the line again with it. Read before the wrappers
         // below, since a function may be named like one (`nice`, `env`).
-        if (state.gitFunctions?.has(w[0])) {
+        if (state.gitFunctions.has(w[0])) {
             for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
-            if (state.functionCalls) state.functionCalls.seen = true;
+            state.functionCalls.seen = true;
         }
         // `GIT_CONFIG_COUNT[0]=0` is an assignment too (isAssignment() reads no subscript).
         if (w.length && /^\w*GIT_CONFIG\w*\[[^=]*\]\+?=/.test(w[0])) return blockSettingsEnvOverwrite(w[0]);
@@ -3918,7 +3918,7 @@ export function checkCommand(command, state = {}) {
     const startedInProject = cwdInProject(state);
     const startCwd = state.cwd;
     // One object shared down the chain of child states, as gitFunctions is.
-    state.functionCalls ??= { seen: false };
+    state.functionCalls ??= {};
     // Functions defined on a line that runs git, kept on the state so an eval
     // string or trap action of this line, which is read apart, still knows them (#272).
     // One set shared down the chain of child states, so a name an eval string or
@@ -3942,7 +3942,8 @@ export function checkCommand(command, state = {}) {
         const r = checkCommand(sub, state);
         if (r) return r;
     }
-    const exportedBefore = JSON.stringify(state.exportedEnv ?? {});
+    const exportsText = () => JSON.stringify({ ...state.exportedEnv });
+    const exportedBefore = exportsText();
     for (const words of segments) {
         // Set again for each segment: a substitution above, or an eval string a
         // segment before this one ran, checks its own text with this same state
@@ -3965,7 +3966,7 @@ export function checkCommand(command, state = {}) {
     // Substitutions were checked before the segments, so without what these export
     // (`export GIT_EXTERNAL_DIFF=x; y=$(git diff)`): check them again with it.
     // Only when this line changed the exports, so nesting does not repeat the work.
-    if (JSON.stringify(state.exportedEnv ?? {}) !== exportedBefore) {
+    if (exportsText() !== exportedBefore) {
         for (const sub of substitutions) {
             const r = checkCommand(sub, Object.assign(Object.create(state), { cwd: startCwd }));
             if (r) return r;

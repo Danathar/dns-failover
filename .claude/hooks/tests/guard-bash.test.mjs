@@ -3438,3 +3438,38 @@ test('a GH_REPO set by local -x is not taken as the repository', () => {
     const r = run('f() { local -x GH_REPO=Danathar/dns-failover; }; gh pr comment 1 -b x');
     assert.equal(r.status, 2, r.stderr);
 });
+
+test('the second reading of a line refuses only for what the line carries over', () => {
+    for (const command of [
+        // no function is called, so an export after git does not reach it
+        'git log -1; export LD_PRELOAD=./x',
+        // the line changes no export, so its substitution is not read again after `set -a`
+        'x=$(GIT_TRACE=notes.txt; git log -1); set -a',
+        // a variable whose name only ends in GH_REPO leaves the repository known
+        'export GH_REPO=Danathar/dns-failover; local -x MY_GH_REPO=1; gh pr comment 1 -b x',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+});
+
+test('a substitution is read again from the directory the line started in', () => {
+    // `../tests/unit` is inside the project from tests/, not from the root the line ends in.
+    const r = run('export PYTHONDONTWRITEBYTECODE=1; x=$(python3 -m pytest ../tests/unit); cd ..', 'Bash', {
+        cwd: join(PROJECT, 'tests'),
+    });
+    assert.equal(r.status, 0, r.stderr);
+});
+
+test('every substitution is read again, and local -x keeps the checks on local', () => {
+    for (const [command, message] of [
+        ['export GIT_EXTERNAL_DIFF=./x; a=$(echo hi); b=$(git diff HEAD~1 HEAD)', 'GIT_EXTERNAL_DIFF'],
+        ['local -x GIT_CONFIG_COUNT=0', 'overwrites the GIT_CONFIG_* settings env'],
+        // a bare `local -x GH_REPO` hides the exported one behind an unknown value
+        ['export GH_REPO=Danathar/dns-failover; f() { local -x GH_REPO; }; gh pr comment 1 -b x', 'has no --repo'],
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.ok(r.stderr.includes(message), `${command}: ${r.stderr}`);
+    }
+});
