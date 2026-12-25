@@ -173,3 +173,52 @@ test('every rule that turns automerge off comes after the labelling rule and cle
         }
     }
 });
+
+// Versions typed into workflow steps are invisible to Renovate's own managers,
+// so each needs a custom manager. Versions are not repeated here: an update
+// must not have to edit this test.
+const workflowDir = '.github/workflows';
+const workflows = fs
+    .readdirSync(path.join(repoRoot, workflowDir))
+    .map((name) => `${workflowDir}/${name}`)
+    .sort();
+
+// The files each matchString of a custom manager finds a version in, one entry
+// per match. Renovate writes a file pattern that is a regex as "/.../".
+function pinsFound(depName) {
+    const manager = (config.customManagers ?? []).find(
+        (m) => m.depNameTemplate === depName,
+    );
+    assert.ok(manager, `a customManager must track ${depName}`);
+    assert.equal(manager.customType, 'regex');
+    const filePatterns = manager.managerFilePatterns.map(
+        (p) => new RegExp(p.slice(1, -1)),
+    );
+    const files = workflows.filter((f) => filePatterns.some((p) => p.test(f)));
+    return manager.matchStrings.map((matchString) =>
+        files.flatMap((file) => {
+            const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+            return [...text.matchAll(new RegExp(matchString, 'g'))].map((m) => {
+                assert.match(m.groups.currentValue, /^\d+\.\d+\.\d+$/);
+                return file;
+            });
+        }),
+    );
+}
+
+test('a custom manager finds every ruff pin in the workflows', () => {
+    assert.deepEqual(pinsFound('ruff'), [
+        [
+            '.github/workflows/ai-fix.yml',
+            '.github/workflows/claude.yml',
+            '.github/workflows/nightly-compliance.yml',
+        ],
+        ['.github/workflows/ci.yml'],
+    ]);
+});
+
+test('a custom manager finds the Stryker pin in the workflows', () => {
+    assert.deepEqual(pinsFound('@stryker-mutator/core'), [
+        ['.github/workflows/agent-tooling.yml'],
+    ]);
+});
