@@ -3387,3 +3387,37 @@ test('every pre-approved Bash prefix is refused on a secret file, or listed as p
         }
     }
 });
+
+// A variable set in front of a function call, or exported after the function
+// is defined, reaches what the body runs.
+const functionEnvBlocked = [
+    ['f() { git diff HEAD~1 HEAD; }; GIT_EXTERNAL_DIFF=./x f', 'GIT_EXTERNAL_DIFF'],
+    ['f() { shellcheck x.sh; }; LD_PRELOAD=./x f', 'LD_PRELOAD'],
+    ['function f { git log -1; }; LD_PRELOAD=./x f', 'LD_PRELOAD'],
+    ['f() { ruff check .; }; RUFF_OUTPUT_FILE=n f', 'RUFF_OUTPUT_FILE'],
+    ['f() { python3 -m pytest; }; PYTHONPATH=/tmp/e f', 'PYTHONPATH'],
+    ['f() { git log -1; }; g() { f; }; LD_PRELOAD=./x g', 'LD_PRELOAD'],
+    ['f() { git log -1; }; if true; then LD_PRELOAD=./x f; fi', 'LD_PRELOAD'],
+    ['f() { git diff HEAD~1 HEAD; }; export GIT_EXTERNAL_DIFF=./x; f', 'GIT_EXTERNAL_DIFF'],
+    ['f() { git diff HEAD~1 HEAD; }; GIT_EXTERNAL_DIFF=./x eval f', 'GIT_EXTERNAL_DIFF'],
+];
+
+test('a variable that reaches a function call is checked against the function body', () => {
+    const allowedThrough = functionEnvBlocked.map(([command]) => command).filter((command) => run(command).status !== 2);
+    assert.deepEqual(allowedThrough, [], 'these commands were allowed');
+    for (const [command, name] of functionEnvBlocked) {
+        assert.ok(run(command).stderr.includes(name), `${command}: the refusal does not name ${name}`);
+    }
+});
+
+test('a function call with no risky variable is still allowed', () => {
+    for (const command of [
+        'f() { git log -1; }; f',
+        'f() { git log -1; }; FOO=1 f',
+        'f() { python3 -m pytest; }; PYTHONDONTWRITEBYTECODE=1 f',
+        'f() { echo hi; }; LD_PRELOAD=./x f',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+});

@@ -2649,6 +2649,13 @@ function checkSegment(words, state) {
         });
         return child;
     };
+    // A call of a function that runs git or a pre-approved check: a variable in
+    // front of it reaches what the body runs, so it is recorded as exported, and
+    // checkCommand() reads the line again with it.
+    if (state.gitFunctions?.has(w[0])) {
+        for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
+        if (state.functionCalls) state.functionCalls.seen = true;
+    }
     const env = { ...(state.exportedEnv ?? {}), ...inlineEnv };
     // A write redirection on a pre-approved checker or test command; see approvedRunnerRedirectRefusal().
     const runner = approvedRunner(cmd, args);
@@ -3900,6 +3907,9 @@ export function checkCommand(command, state = {}) {
     if (mentionsCdpath(command, segments)) state.cdpath = true;
     if (mentionsLink(command, segments)) state.linking = true;
     const startedInProject = cwdInProject(state);
+    const startCwd = state.cwd;
+    // One object shared down the chain of child states, as gitFunctions is.
+    state.functionCalls ??= { seen: false };
     // Functions defined on a line that runs git, kept on the state so an eval
     // string or trap action of this line, which is read apart, still knows them (#272).
     // One set shared down the chain of child states, so a name an eval string or
@@ -3930,6 +3940,17 @@ export function checkCommand(command, state = {}) {
         state.line = command;
         const r = checkSegment(words, state);
         if (r) return r;
+    }
+    // A function body is written before the call, so it was read above without the
+    // variables set in front of the call or exported after the definition
+    // (`f() { git diff; }; GIT_EXTERNAL_DIFF=x f`). Read the line again with them.
+    if (state.functionCalls.seen && Object.keys(state.exportedEnv ?? {}).length) {
+        const again = Object.assign(Object.create(state), { cwd: startCwd });
+        for (const words of segments) {
+            state.line = command;
+            const r = checkSegment(words, again);
+            if (r) return r;
+        }
     }
     // Read after every segment's own rules, so a refusal they give keeps its message.
     for (const words of segments) {
