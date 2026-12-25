@@ -115,6 +115,12 @@
 //     LD_LIBRARY_PATH) or BASH_ENV set inline or exported, which run another
 //     file inside the approved one; ruff with RUFF_OUTPUT_FILE, which writes
 //     its report over the file it names.
+//   - PS4 set to anything but plain text, on any command line: under `set -x`
+//     (or SHELLOPTS=xtrace) bash expands it before each command it traces, so
+//     `PS4='$(./x)'; set -x; git log` runs ./x (#332). A value holding `$`, a
+//     backtick or a backslash is refused, and so is PS4 set as an array, by
+//     `${PS4:=value}`, by any `${!name:=value}`, through or as a nameref, or by
+//     read, printf -v and the like.
 //   - `git log` and `git show` from a shell or wrapper that has left the
 //     checkout (cd, pushd, `env -C`, a session directory outside it), also
 //     inside a substitution, unless `git -C` brings git back inside: they
@@ -983,6 +989,76 @@ function shellcheckOptsRefusal(segments) {
         }
     }
     return null;
+}
+
+// PS4 is the text bash prints before each command it traces (`set -x`,
+// `bash -x`, SHELLOPTS=xtrace). Bash expands it every time, so a substitution
+// in it runs, in this shell too: no export is needed (#332). It also decodes
+// prompt escapes first, so `\044(./x)` is `$(./x)`.
+const PS4_ASSIGNMENT = /^PS4(?:\[|\+?=)/;
+const PS4_PLAIN = /^PS4\+?=[^$`\\]*$/;
+// PS4 as the name a builtin sets (`read PS4`, `printf -vPS4`) or a nameref's target (`declare -n r=PS4`).
+const PS4_NAMED = /^(?:-[A-Za-z]*)?PS4(?:\[|$)|=PS4(?:\[|$)/;
+// Forms the reader's words do not show whole: `PS4=(...)`, whose value the
+// reader splits off, and `${PS4:=value}` or `${PS4=value}` anywhere in a word.
+const PS4_WRITTEN = /\bPS4\+?=\(|\$\{PS4(?:\[[^\]]*\])?:?=/;
+// `${!n:=value}` assigns the variable n names, which may be PS4.
+const INDIRECT_DEFAULT = /\$\{!(?:\w+|[@*#])(?:\[[^}]*\])?:?=/;
+// PS4 made a nameref: it takes the value of the variable it then names.
+const NAMEREF_SETTERS = new Set(['declare', 'typeset', 'local']);
+const NAMEREF_OPTION = /^-[A-Za-z]*n/;
+const PS4_OPERAND = /^PS4(?:\+?=|\[|$)/;
+// PS4 assigned by an item of a brace list (`{PS4=v,X=1}`).
+const PS4_LISTED = /(?:^|[{,])PS4(?:\[|\+?=)/;
+
+/** The words bash makes of `word` when its name part holds braces (`export P{S4,X}=v`), else the word itself. */
+function namedForms(word) {
+    const eq = word.indexOf('=');
+    const name = eq === -1 ? word : word.slice(0, eq);
+    if (!name.includes('{')) return [word];
+    return (braceForms(name) ?? [name]).map((form) => form + word.slice(name.length));
+}
+
+/**
+ * True when `word`, read as any of `forms`, gives PS4 a value that is not plain
+ * text. The reader has dropped the quotes, so the items of a brace list cannot
+ * be told apart from commas and braces in a value (`{PS4='+,$(x)',X=1}`): a
+ * word with braces is judged by all of its text.
+ */
+function setsTracePrompt(word, forms) {
+    if (!word.includes('{')) return PS4_ASSIGNMENT.test(word) && !PS4_PLAIN.test(word);
+    return /[$`\\]/.test(word) && forms.some((form) => PS4_LISTED.test(form));
+}
+
+/**
+ * The refusal for PS4 set to anything but plain text, or null. It does not
+ * depend on tracing being on or on which command follows: either can come from
+ * a place this hook does not follow, and refusing without them only refuses
+ * more. A setter's name is searched for in every word, so a wrapper in front
+ * of it (`command -p printf -v PS4`) does not hide it.
+ */
+function tracePromptRefusal(command, segments) {
+    const joined = command.replace(/\\\n/g, '');
+    let found = PS4_WRITTEN.exec(joined)?.[0] ?? INDIRECT_DEFAULT.exec(joined)?.[0];
+    for (const words of segments) {
+        spend();
+        const setter = words.some((x) => SETS_NAMED_VARIABLE.has(x));
+        const expanded = words.map((word) => [word, [...namedForms(word), ...(braceForms(word) ?? [])]]);
+        const nameref =
+            words.some((x) => NAMEREF_SETTERS.has(x)) && expanded.some(([, forms]) => forms.some((f) => NAMEREF_OPTION.test(f)));
+        found ??= expanded.find(
+            ([word, forms]) =>
+                setsTracePrompt(word, forms) ||
+                (setter && forms.some((f) => PS4_NAMED.test(f))) ||
+                (nameref && forms.some((f) => PS4_OPERAND.test(f)))
+        )?.[0];
+    }
+    if (found === undefined) return null;
+    return block(
+        `Blocked: \`${found}\` sets PS4, which bash expands before each command it traces (\`set -x\`), so a ` +
+            'substitution in it runs next to a pre-approved command. Leave PS4 alone, or set it to plain text ' +
+            "with no `$`, backtick or backslash (`PS4='+ '`)."
+    );
 }
 
 /**
@@ -4020,6 +4096,11 @@ export function checkCommand(command, state = {}) {
     if (assigned) return assigned;
     const written = checkWrittenAssignments(command, state.integers);
     if (written) return written;
+    // Read before the rules below, which refuse some of these lines for a reason that
+    // hides the real one: `PS4[0]='$(./x)'` looks like a command name that could be cd,
+    // and the text of `printf -v PS4 %s '$(./x)'` like a hidden variable name.
+    const tracePrompt = tracePromptRefusal(command, segments);
+    if (tracePrompt) return tracePrompt;
     const substitutions = extractSubstitutions(command);
     // Taken before the substitutions are read: a call inside one records exports too.
     const exportsText = () => JSON.stringify([state.exportedEnv ?? {}, state.functionCalls.ghRepoUnknown]);

@@ -517,6 +517,46 @@ const blocked = [
     ['BASH_ENV=./x node scripts/check-policies.mjs', 'BASH_ENV'],
     ['BASH_ENV+=./x tests/e2e/run.sh', 'BASH_ENV'],
     ['export BASH_ENV=./x; tests/e2e/run.sh', 'BASH_ENV'],
+    // bash expands PS4 before each command it traces, so a substitution in it runs (#332)
+    ["export PS4='$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    ["PS4='$(/tmp/x)'; set -x; shellcheck --version", 'sets PS4'],
+    ["export PS4='$(/tmp/x)'; env SHELLOPTS=xtrace python3 -m pytest", 'sets PS4'],
+    ["env SHELLOPTS=xtrace 'PS4=$(/tmp/x)' tests/e2e/run.sh", 'sets PS4'],
+    ["PS4='`/tmp/x`'; set -x; git log -1", 'sets PS4'],
+    ["PS4='+ '; PS4+='$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    ['PS4=$v; set -x; git log -1', 'sets PS4'],
+    // bash decodes prompt escapes before it expands PS4: \044 is a dollar sign
+    ["PS4='\\044(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    // the other ways to give PS4 a value
+    ["PS4[0]='$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    ['PS4=(x); set -x; git log -1', 'sets PS4'],
+    ["unset PS4; : ${PS4:='$(/tmp/x)'}; set -x; git log -1", 'sets PS4'],
+    ["unset PS4; : ${PS4='$(/tmp/x)'}; set -x; git log -1", 'sets PS4'],
+    ["declare PS4='$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    ["declare -n r=PS4; r='$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    ["read -r PS4 <<< '$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    ["printf -v PS4 %s '$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    ["printf -vPS4 %s '$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    ["command -p printf -v PS4 %s '$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    ["export P{S4,X}='$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    // PS4 as a nameref takes the value of the variable it names
+    ["r='$(/tmp/x)'; declare -n PS4=r; set -x; git log -1", 'sets PS4'],
+    ["r='$(/tmp/x)'; typeset -gn PS4=r; set -x; git log -1", 'sets PS4'],
+    ["f() { local -n PS4=r; set -x; git log -1; }; r='$(/tmp/x)'; f", 'sets PS4'],
+    ["r='$(/tmp/x)'; PS4=r; declare -n PS4; set -x; git log -1", 'sets PS4'],
+    ["declare -n PS4; PS4=r; r='$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    ["r='$(/tmp/x)'; declare {-n,PS4=r}; set -x; git log -1", 'sets PS4'],
+    // an indirect default assigns whatever its variable names
+    ["unset PS4; n=PS4; : ${!n:='$(/tmp/x)'}; set -x; git log -1", 'sets PS4'],
+    ["unset PS4; n=PS4; : ${!n='$(/tmp/x)'}; set -x; git log -1", 'sets PS4'],
+    ["unset PS4; set -- PS4; : ${!1:='$(/tmp/x)'}; set -x; git log -1", 'sets PS4'],
+    // PS4 inside a brace list, also with commas and braces in the quoted value
+    ["export {PS4='$(/tmp/x)',X=1}; set -x; git log -1", 'sets PS4'],
+    ["export {X=1,PS4='$(/tmp/x)'}; set -x; git log -1", 'sets PS4'],
+    ["export {PS4='+,$(/tmp/x)',X=1}; set -x; git log -1", 'sets PS4'],
+    ["export {PS4='$(/tmp/x){',X=1}; set -x; git log -1", 'sets PS4'],
+    // in the text of a child shell
+    [`bash -c 'PS4="\\$(/tmp/x)"; set -x; git log -1'`, 'sets PS4'],
     // RUFF_OUTPUT_FILE is --output-file: it writes over the file it names
     ['RUFF_OUTPUT_FILE=.claude/hooks/guard-bash.mjs ruff check .', 'RUFF_OUTPUT_FILE'],
     ['RUFF_OUTPUT_FILE+=notes.txt ruff check .', 'RUFF_OUTPUT_FILE'],
@@ -3003,6 +3043,16 @@ const redirectAllowed = [
     'BASH_ENVIRONMENT=./x shellcheck x.sh',
     'RUFF_OUTPUT_FORMAT=github ruff check .',
     'RUFF_OUTPUT_FILE=notes.txt shellcheck x.sh',
+    // tracing with a plain PS4 runs nothing, and a longer name or a search is not PS4 (#332)
+    'set -x; git log -1',
+    "PS4='+ '; set -x; git log -1",
+    "export PS4='+ trace: '; set -x; shellcheck x.sh",
+    'MY_PS4=$v shellcheck x.sh',
+    'declare -n r=OTHER; shellcheck x.sh',
+    "export {PS4='+ ',X=1}; set -x; git log -1",
+    'echo ${!n}; shellcheck x.sh',
+    'grep -rn PS4 docs',
+    'grep -rn PS4= docs',
     // a command that only looks like a pre-approved runner writes where it likes (#302)
     'python3 dns-upstream-probe.py -m pytest >notes.txt',
     'python3 - -m pytest >notes.txt',

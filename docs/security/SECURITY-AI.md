@@ -206,6 +206,13 @@ Git commands that could run a program, or read or write a file:
   its line exports, and a risky value stays counted after a later harmless one.
   `RUFF_OUTPUT_FILE` on ruff writes the report over the file
   it names, as `--output-file` does.
+- **Trace prompt that runs code:** `PS4` set to anything but plain text, on any
+  command line. Under `set -x` or `SHELLOPTS=xtrace` bash expands `PS4` before
+  each command it traces, so `PS4='$(./x)'; set -x; git log` runs `./x`. A value
+  with a `$`, a backtick or a backslash is refused, and so is `PS4` set as an
+  array, by `${PS4:=value}`, through or as a nameref, or by a builtin such as
+  `read` or `printf -v`. Any `${!name:=value}` is refused too, since the name it
+  assigns is not on view. `PS4='+ '` passes.
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
   can print a line of the file.
 - **Named repository:** `--git-dir`, `--bare` and `--work-tree` before the git
