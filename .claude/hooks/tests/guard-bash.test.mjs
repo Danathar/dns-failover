@@ -539,6 +539,22 @@ const blocked = [
     ["printf -vPS4 %s '$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
     ["command -p printf -v PS4 %s '$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
     ["export P{S4,X}='$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    // PS4 as a nameref takes the value of the variable it names
+    ["r='$(/tmp/x)'; declare -n PS4=r; set -x; git log -1", 'sets PS4'],
+    ["r='$(/tmp/x)'; typeset -gn PS4=r; set -x; git log -1", 'sets PS4'],
+    ["f() { local -n PS4=r; set -x; git log -1; }; r='$(/tmp/x)'; f", 'sets PS4'],
+    ["r='$(/tmp/x)'; PS4=r; declare -n PS4; set -x; git log -1", 'sets PS4'],
+    ["declare -n PS4; PS4=r; r='$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    ["r='$(/tmp/x)'; declare {-n,PS4=r}; set -x; git log -1", 'sets PS4'],
+    // an indirect default assigns whatever its variable names
+    ["unset PS4; n=PS4; : ${!n:='$(/tmp/x)'}; set -x; git log -1", 'sets PS4'],
+    ["unset PS4; n=PS4; : ${!n='$(/tmp/x)'}; set -x; git log -1", 'sets PS4'],
+    ["unset PS4; set -- PS4; : ${!1:='$(/tmp/x)'}; set -x; git log -1", 'sets PS4'],
+    // PS4 inside a brace list, also with commas and braces in the quoted value
+    ["export {PS4='$(/tmp/x)',X=1}; set -x; git log -1", 'sets PS4'],
+    ["export {X=1,PS4='$(/tmp/x)'}; set -x; git log -1", 'sets PS4'],
+    ["export {PS4='+,$(/tmp/x)',X=1}; set -x; git log -1", 'sets PS4'],
+    ["export {PS4='$(/tmp/x){',X=1}; set -x; git log -1", 'sets PS4'],
     // in the text of a child shell
     [`bash -c 'PS4="\\$(/tmp/x)"; set -x; git log -1'`, 'sets PS4'],
     // RUFF_OUTPUT_FILE is --output-file: it writes over the file it names
@@ -3032,6 +3048,9 @@ const redirectAllowed = [
     "PS4='+ '; set -x; git log -1",
     "export PS4='+ trace: '; set -x; shellcheck x.sh",
     'MY_PS4=$v shellcheck x.sh',
+    'declare -n r=OTHER; shellcheck x.sh',
+    "export {PS4='+ ',X=1}; set -x; git log -1",
+    'echo ${!n}; shellcheck x.sh',
     'grep -rn PS4 docs',
     'grep -rn PS4= docs',
     // a command that only looks like a pre-approved runner writes where it likes (#302)
