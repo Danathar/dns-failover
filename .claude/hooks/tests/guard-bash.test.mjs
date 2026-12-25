@@ -3407,6 +3407,9 @@ const functionEnvBlocked = [
     ['env() { git log -1; }; LD_PRELOAD=./x env', 'LD_PRELOAD'],
     ['f() { git log -1; }; GIT_PAGER=./x f; GIT_PAGER=cat f', 'GIT_PAGER'],
     ['f() { git commit --amend; }; GIT_EDITOR=./x f; GIT_EDITOR=true f', 'GIT_EDITOR'],
+    ['f() { git log -1; }; GIT_PAGER=cat f; GIT_PAGER=./x f', 'GIT_PAGER'],
+    ['g() { local -x GIT_EXTERNAL_DIFF=./x; git diff HEAD~1 HEAD; }; g', 'GIT_EXTERNAL_DIFF'],
+    ['f() { shellcheck x.sh; }; g() { local -x LD_PRELOAD=./x; f; }; g', 'LD_PRELOAD'],
 ];
 
 test('a variable that reaches a function call is checked against the function body', () => {
@@ -3429,4 +3432,9 @@ test('a function call with no risky variable is still allowed', () => {
         const r = run(command);
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);
     }
+});
+
+test('a GH_REPO set by local -x is not taken as the repository', () => {
+    const r = run('f() { local -x GH_REPO=Danathar/dns-failover; }; gh pr comment 1 -b x');
+    assert.equal(r.status, 2, r.stderr);
 });

@@ -2695,7 +2695,8 @@ function checkSegment(words, state) {
     }
     // `declare +x NAME` un-exports NAME, as `export -n NAME` does; both are
     // recorded so the GIT_CONFIG_* rule in checkGit() refuses a later git.
-    if (cmd === 'export' || ((cmd === 'declare' || cmd === 'typeset') && args.some((a) => /^[-+][a-zA-Z]*x/.test(a)))) {
+    // `local -x` exports too.
+    if (cmd === 'export' || ((cmd === 'declare' || cmd === 'typeset' || cmd === 'local') && args.some((a) => /^[-+][a-zA-Z]*x/.test(a)))) {
         for (const a of args) {
             if (a.startsWith('GH_REPO=')) state.exportedGhRepo = a.slice(8);
             // `export GH_REPO+=X` appends to a value this hook may not know: no known repository.
@@ -2708,7 +2709,10 @@ function checkSegment(words, state) {
             if (eq !== -1 && CONFIG_REACH_ENV.test(name)) return blockConfigReach(`${cmd} ${a}`);
             recordExported(state, name, eq === -1 ? null : a.slice(eq + 1));
         }
-        return null;
+        // A `local` GH_REPO ends with its function: no known repository.
+        if (cmd === 'local' && args.some((a) => /^GH_REPO(\+?=|$)/.test(a))) state.exportedGhRepo = null;
+        // `local` goes on to the checks on the names it sets, below.
+        if (cmd !== 'local') return null;
     }
     if (cmd === 'declare' || cmd === 'typeset' || cmd === 'local' || cmd === 'readonly') {
         // Under `set -a` the variable these create is exported too.
