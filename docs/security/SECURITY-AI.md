@@ -129,7 +129,9 @@ The host rule and the tools around it:
   A `GH_REPO` naming another repository, set in front of a call to a shell
   function defined on the line, of `eval` or of a child shell, or set inside
   their text, leaves the exported one unknown for the rest of the line, so each
-  `gh` write there must name the repository itself.
+  `gh` write there must name the repository itself. The same holds for one set
+  anywhere on a line that defines a function or has set a trap, since the
+  function body or trap action can run after the change.
 - A `git push` that forces, mirrors, deletes a remote ref (`--delete`, `-d`,
   `:branch`, `--prune`), uses `--repo`, or does not name the remote `origin`;
   and `git remote` or `git config` changes that could redirect a push or its

@@ -3546,6 +3546,19 @@ test('a GH_REPO that reaches a function call or an eval leaves the repository un
         `source /dev/stdin <<< 'GH_REPO=evil/x'; ${write}`,
         `GH_REPO=evil/x bash -c '${write}'`,
         `GH_REPO=evil/x flock /tmp/l -c '${write}'`,
+        // changed after a function or trap action that runs later (#328)
+        `f() { ${write}; }; GH_REPO=evil/x; f`,
+        `f() { ${write}; }; export GH_REPO=evil/x; f`,
+        `f() { ${write}; }; GH_REPO+=x; f`,
+        `f() { ${write}; }; declare GH_REPO=evil/x; f`,
+        `f() { ${write}; }; declare -x GH_REPO=evil/x; f`,
+        `f() { ${write}; }; read GH_REPO <<< evil/x; f`,
+        `f() { ${write}; }; GH_REPO=evil/x; f; export GH_REPO=${here}`,
+        `f() { ${write}; }; x=$(GH_REPO=evil/x; f)`,
+        `trap '${write}' EXIT; GH_REPO=evil/x`,
+        `trap '${write}' EXIT; export GH_REPO=evil/x`,
+        `trap -- '${write}' EXIT; GH_REPO+=x`,
+        `eval "trap '${write}' EXIT"; GH_REPO=evil/x`,
     ]) {
         const command = `export GH_REPO=${here}; ${rest}`;
         const r = run(command);
@@ -3570,6 +3583,12 @@ test('a GH_REPO naming this repository, or not reaching gh, still allows a write
         // outside an eval, a later export is what gh reads
         `GH_REPO=evil/x; export GH_REPO=${here}; ${write}`,
         `export GH_REPO=evil/x; export GH_REPO=${here}; ${write}`,
+        // a function or trap on the line, and no change to another repository (#328)
+        `export GH_REPO=${here}; f() { ${write}; }; GH_REPO=${here}; f`,
+        `export GH_REPO=${here}; f() { ${write}; }; export GH_REPO=${here}; f`,
+        `export GH_REPO=${here}; f() { ${write}; }; OTHER=evil/x; f`,
+        `export GH_REPO=${here}; trap '${write}' EXIT; GH_REPO=${here}`,
+        `export GH_REPO=${here}; trap '${write}' EXIT; OTHER=evil/x`,
         // a target written on the command itself is still known
         `f() { gh pr view 1; }; GH_REPO=evil/x f; ${write} --repo ${here}`,
         `f() { gh pr view 1; }; GH_REPO=evil/x f; GH_REPO=${here} ${write}`,

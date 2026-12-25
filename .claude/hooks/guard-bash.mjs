@@ -2729,8 +2729,9 @@ function checkSegment(words, state) {
             const eq = a.indexOf('=');
             const name = eq === -1 ? a : a.slice(0, eq);
             if (name === 'GH_REPO' || name === 'GH_REPO+') state.ghRepoExported = true;
-            // `eval 'export GH_REPO=other/x'` holds for the line around the eval too.
-            if (state.nestedText && eq !== -1) forgetGhRepo(state, { [name]: a.slice(eq + 1) });
+            // `eval 'export GH_REPO=other/x'` holds for the line around the eval too, and
+            // `export GH_REPO=other/x` for a function or trap action written before it.
+            if (ghRepoReachesOtherText(state) && eq !== -1) forgetGhRepo(state, { [name]: a.slice(eq + 1) });
             // `export HOME=planted`, `declare -x PATH=planted:$PATH`.
             if (eq !== -1 && CONFIG_REACH_ENV.test(name)) return blockConfigReach(`${cmd} ${a}`);
             recordExported(state, name, eq === -1 ? null : a.slice(eq + 1));
@@ -3002,6 +3003,7 @@ function checkSegment(words, state) {
     if (cmd === 'trap') {
         const action = trapAction(args);
         if (action !== undefined) {
+            state.functionCalls.trapSet = true;
             const r = checkCommand(action, nested());
             if (r) return r;
         }
@@ -3199,15 +3201,25 @@ function recordExported(state, name, value) {
 /**
  * A GH_REPO in `env` (names to values, null for one this hook cannot read) that
  * does not name this repository reaches commands read apart from it: the body of
- * a function it is set in front of, or the line around an eval text that sets it
- * (#326). The repository an `export GH_REPO=` gave is then unknown for the rest
- * of the line, and naming this one again restores nothing. The flag is on the
- * object the child states share, so it holds outside the text that set it.
+ * a function it is set in front of, the line around an eval text that sets it
+ * (#326), or a function or trap action written before the change (#328). The
+ * repository an `export GH_REPO=` gave is then unknown for the rest of the line,
+ * and naming this one again restores nothing. The flag is on the object the child
+ * states share, so it holds outside the text that set it.
  */
 function forgetGhRepo(state, env) {
     for (const [key, value] of Object.entries(env)) {
         if (key === 'GH_REPO+' || (key === 'GH_REPO' && !isTarget(value ?? ''))) state.functionCalls.ghRepoUnknown = true;
     }
+}
+
+/**
+ * Whether a GH_REPO set here reaches commands read apart from it: this is the
+ * text of an eval or the like, or the line defines a function or sets a trap,
+ * whose body or action runs later than where it is written (#328).
+ */
+function ghRepoReachesOtherText(state) {
+    return Boolean(state.nestedText || state.functionCalls.trapSet || state.functions.size);
 }
 
 /**
@@ -3218,7 +3230,7 @@ function forgetGhRepo(state, env) {
 function reassignExported(state, key, value) {
     const name = key.endsWith('+') ? key.slice(0, -1) : key;
     if (name === 'GH_REPO') {
-        if (state.nestedText) forgetGhRepo(state, { [key]: value });
+        if (ghRepoReachesOtherText(state)) forgetGhRepo(state, { [key]: value });
         // Appended to, or set by a builtin: no known repository. Naming this
         // repository restores nothing: the assignment may be in a function
         // that is never called, or local to one.
