@@ -3410,6 +3410,22 @@ const functionEnvBlocked = [
     ['f() { git log -1; }; GIT_PAGER=cat f; GIT_PAGER=./x f', 'GIT_PAGER'],
     ['g() { local -x GIT_EXTERNAL_DIFF=./x; git diff HEAD~1 HEAD; }; g', 'GIT_EXTERNAL_DIFF'],
     ['f() { shellcheck x.sh; }; g() { local -x LD_PRELOAD=./x; f; }; g', 'LD_PRELOAD'],
+    ['f() { echo "$(git diff HEAD~1 HEAD)"; }; y=$(GIT_EXTERNAL_DIFF=./x f)', 'GIT_EXTERNAL_DIFF'],
+    ['f() { x=$(git diff HEAD~1 HEAD); }; y=$(export GIT_EXTERNAL_DIFF=./x; f)', 'GIT_EXTERNAL_DIFF'],
+    ['f() { echo "$(shellcheck x.sh)"; }; echo "$(LD_PRELOAD=./x f)"', 'LD_PRELOAD'],
+    ['export GIT_EDITOR=true; GIT_EDITOR=./x; git commit --amend', 'GIT_EDITOR'],
+    ['export GIT_EDITOR=true; f() { git commit --amend; }; GIT_EDITOR=./x; f', 'GIT_EDITOR'],
+    ['export GIT_PAGER=cat; GIT_PAGER=./x; git log -1', 'GIT_PAGER'],
+    ['export GIT_PAGER=cat; GIT_PAGER+=x; git log -1', 'GIT_PAGER'],
+    ['export GIT_PAGER=cat; GIT_PAGER[0]=./x; git log -1', 'GIT_PAGER'],
+    ['export GIT_PAGER=cat; declare GIT_PAGER=./x; git log -1', 'GIT_PAGER'],
+    ['export GIT_PAGER=cat; readonly GIT_PAGER=./x; git log -1', 'GIT_PAGER'],
+    ['export GIT_PAGER=cat; read GIT_PAGER <<< ./x; git log -1', 'GIT_PAGER'],
+    ['export GIT_PAGER=cat; read -aGIT_PAGER <<< ./x; git log -1', 'GIT_PAGER'],
+    ['export GIT_PAGER=cat; printf -v GIT_PAGER ./x; git log -1', 'GIT_PAGER'],
+    ['export GIT_PAGER=cat; printf -vGIT_PAGER ./x; git log -1', 'GIT_PAGER'],
+    ['export GIT_PAGER=cat; for GIT_PAGER in ./x; do :; done; git log -1', 'GIT_PAGER'],
+    ['export GIT_PAGER=cat; : ${GIT_PAGER:=./x}; git log -1', 'GIT_PAGER'],
 ];
 
 test('a variable that reaches a function call is checked against the function body', () => {
@@ -3428,6 +3444,8 @@ test('a function call with no risky variable is still allowed', () => {
         'export GIT_PAGER=cat; x=$(git log -1)',
         'f() { python3 -m pytest; }; PYTHONDONTWRITEBYTECODE=1 f',
         'f() { echo hi; }; LD_PRELOAD=./x f',
+        'GIT_PAGER=./x; git log -1',
+        'export GIT_PAGER=cat; OTHER=./x; read line; git log -1',
     ]) {
         const r = run(command);
         assert.equal(r.status, 0, `${command}: ${r.stderr}`);
@@ -3471,5 +3489,29 @@ test('every substitution is read again, and local -x keeps the checks on local',
         const r = run(command);
         assert.equal(r.status, 2, `${command}: ${r.stderr}`);
         assert.ok(r.stderr.includes(message), `${command}: ${r.stderr}`);
+    }
+});
+
+test('a reassigned exported GH_REPO is the repository gh is checked against', () => {
+    const here = 'Danathar/dns-failover';
+    for (const change of [
+        'GH_REPO=evil/x',
+        'GH_REPO+=x',
+        'declare GH_REPO=evil/x',
+        'read GH_REPO <<< evil/x',
+        ': ${GH_REPO:=evil/x}',
+    ]) {
+        const r = run(`export GH_REPO=${here}; ${change}; gh pr comment 1 -b x`);
+        // `:=` leaves a set value alone, so refusing it only refuses more.
+        assert.equal(r.status, 2, `${change}: ${r.stderr}`);
+    }
+    assert.equal(run('export GH_REPO; GH_REPO=evil/x; gh pr comment 1 -b x').status, 2);
+    assert.equal(run(`export GH_REPO=evil/x; f() { GH_REPO=${here}; }; gh pr comment 1 -b x`).status, 2);
+    for (const command of [
+        `export GH_REPO=${here}; GH_REPO=${here}; gh pr comment 1 -b x`,
+        `export GH_REPO=${here}; OTHER=evil/x; gh pr comment 1 -b x`,
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
     }
 });
