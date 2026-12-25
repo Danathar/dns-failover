@@ -180,7 +180,7 @@ Git commands that could run a program, or read or write a file:
   or a call of a function defined on that line), or on an `eval` that runs one
   (`eval 'shellcheck --version' >notes.txt`), is refused as well. After
   `set -a` (or `set -o allexport`, `shopt -so allexport`, a child shell started
-  with `bash -a` or `bash -o allexport`, the same inside an
+  with `bash -a`, `bash -o allexport` or `SHELLOPTS` set, the same inside an
   `eval` string, a `source /dev/stdin` text or a `trap` action, or a `set`
   word bash expands such as `set -$o` or `set $opts`) a plain assignment of a
   watched variable (`GIT_EXTERNAL_DIFF=./helper`) counts as an export, as
@@ -193,7 +193,8 @@ Git commands that could run a program, or read or write a file:
 - **Variable that loads code or writes a file:** `LD_PRELOAD`, `LD_AUDIT`,
   `LD_LIBRARY_PATH` (any `LD_*`) and `BASH_ENV`, inline or exported, on git or
   on a pre-approved checker or test command. They run another file inside the
-  approved command. `RUFF_OUTPUT_FILE` on ruff writes the report over the file
+  approved command. A variable written in front of `eval` or a child shell
+  counts for what its text runs. `RUFF_OUTPUT_FILE` on ruff writes the report over the file
   it names, as `--output-file` does.
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
   can print a line of the file.

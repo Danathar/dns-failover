@@ -158,6 +158,8 @@ const allowed = [
     "bash -e -c 'GIT_TRACE=notes.txt; git log -1'",
     "bash --norc -c 'GIT_TRACE=notes.txt; git log -1'",
     "bash -a -c 'x=1'; GIT_TRACE=notes.txt; git log -1",
+    "bash -o errexit -c 'GIT_TRACE=notes.txt; git log -1'",
+    "LD_LIBRARY_PATH=./lib bash -c 'echo hi'",
     'shopt -s extglob; GIT_TRACE=notes.txt; git log -1',
     'shopt -so errexit; GIT_TRACE=notes.txt; git log -1',
     'set -- "$@"; GIT_TRACE=notes.txt; git log -1',
@@ -455,6 +457,21 @@ const blocked = [
     ["bash -o allexport -c 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
     ["o=a; bash -$o -c 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
     ["bash -a <<< 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    // the value of -o or -O is neither the script nor a script operand
+    ["bash -c -o allexport 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    ["bash -co allexport 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    ["bash -c -O extglob -a 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    ["echo 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD' | bash -o allexport", 'GIT_EXTERNAL_DIFF'],
+    ["bash -o allexport <<< 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    ["bash +O extglob -a <<< 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    // a variable in front of eval or a child shell reaches what its text runs
+    ["LD_PRELOAD=./x.so eval 'git log -1'", 'LD_PRELOAD'],
+    ["LD_PRELOAD=./x.so bash -c 'git log -1'", 'LD_PRELOAD'],
+    ["env LD_PRELOAD=./x.so bash <<< 'git log -1'", 'LD_PRELOAD'],
+    ["GIT_EXTERNAL_DIFF=./x.sh eval 'git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    // SHELLOPTS turns allexport on in a child shell
+    ["env SHELLOPTS=allexport bash -c 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
+    ["export SHELLOPTS=allexport; bash -c 'GIT_EXTERNAL_DIFF=./x.sh; git diff HEAD~1 HEAD'", 'GIT_EXTERNAL_DIFF'],
     // variables that make a pre-approved command run another file first
     ['LD_PRELOAD=./x.so git status', 'LD_PRELOAD'],
     ['LD_PRELOAD+=./x.so shellcheck x.sh', 'LD_PRELOAD'],

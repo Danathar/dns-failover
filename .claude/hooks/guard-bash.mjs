@@ -50,7 +50,7 @@
 //     GIT_* / PAGER / EDITOR variables (inline or exported) other than
 //     identity and no-op pagers (GIT_EXTERNAL_DIFF=, GIT_TRACE=FILE, GIT_DIR=, ...).
 //     After `set -a` (or `set -o allexport`, `shopt -so allexport`, a child
-//     shell started with `bash -a` or `bash -o allexport`, the same in
+//     shell started with `bash -a`, `-o allexport` or SHELLOPTS set, the same in
 //     an eval string, a `source /dev/stdin` text or a trap action, or a set word
 //     bash expands such as `set -$o`) a plain assignment of one of them counts
 //     as an export, as `declare -x` and `typeset -x` do, and read, printf -v,
@@ -2628,9 +2628,13 @@ function checkSegment(words, state) {
     // holds for the rest of the line. Both are read so for every nested text,
     // `bash -c` included, which only refuses more: the export map is shared,
     // and allexport set on in a child is set on here, while `set +a` there
-    // leaves it as it is.
+    // leaves it as it is. A variable written in front of the command
+    // (`LD_PRELOAD=x eval 'git log'`) is in the environment of what its text
+    // runs, so it is recorded as exported, and stays so for the rest of the
+    // line, which only refuses more.
     const nested = () => {
         state.exportedEnv ??= {};
+        for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
         const child = Object.create(here);
         Object.defineProperty(child, 'allexport', {
             get: () => state.allexport,
@@ -2867,12 +2871,17 @@ function checkSegment(words, state) {
         // `bash -a -c '...'` starts the child with allexport on, so its text
         // exports as after `set -a`, also when it comes in on stdin.
         let armed = false;
+        // The words -o and -O take as their values are no script and no operand.
+        const values = shellOptionValues(args);
+        const isOption = (a, i) => values.has(i) || a.startsWith('-') || /^\+[a-zA-Z]+$/.test(a);
         if (cmd === 'fish') scripts = fishScripts(args);
         else {
             const c = args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
-            const at = c === -1 ? -1 : args.findIndex((a, i) => i > c && !a.startsWith('-'));
+            const at = c === -1 ? -1 : args.findIndex((a, i) => i > c && !isOption(a, i));
             scripts = at === -1 ? [] : [args[at]];
-            armed = shellSetsAllexport(at === -1 ? args : args.slice(0, at));
+            // bash also reads its options from SHELLOPTS in its environment
+            // (`env SHELLOPTS=allexport bash -c ...`); any value counts.
+            armed = shellSetsAllexport(at === -1 ? args : args.slice(0, at)) || Object.keys(env).some((k) => SHELLOPTS_ENV.test(k));
         }
         const child = () => (armed ? Object.create(nested(), { allexport: { value: true, writable: true } }) : nested());
         for (const script of scripts) {
@@ -2906,7 +2915,7 @@ function checkSegment(words, state) {
         if (!syntaxOnly && target !== undefined) return blockProtected(`\`${cmd} ${target}\``);
         // No script operand: the shell reads its program from stdin
         // (`cat install.sh | bash`, `bash -s < install.sh`).
-        if (!syntaxOnly && !args.some((a) => !a.startsWith('-'))) {
+        if (!syntaxOnly && args.every(isOption)) {
             const feeders = [];
             for (let p = pipedFrom; p; p = p.pipedFrom) feeders.push(p);
             // `bash <<< "$(cat install.sh)"`: the here-string expands to the installer.
@@ -3124,7 +3133,7 @@ function pythonModule(args) {
  */
 function recordExported(state, name, value) {
     const base = name.endsWith('+') ? name.slice(0, -1) : name;
-    if (/^(GIT_CONFIG_|GIT_SSH)/i.test(base) || WATCHED_ENV.test(base) || PYTHON_ENV.test(base) || LOADER_ENV.test(base) || RUFF_WRITE_ENV.test(base)) {
+    if (/^(GIT_CONFIG_|GIT_SSH)/i.test(base) || WATCHED_ENV.test(base) || PYTHON_ENV.test(base) || LOADER_ENV.test(base) || RUFF_WRITE_ENV.test(base) || SHELLOPTS_ENV.test(base)) {
         (state.exportedEnv ??= {})[name] = value;
     }
 }
@@ -3173,6 +3182,24 @@ function shoptSetsAllexport(args) {
     for (; i < args.length && /^-[a-zA-Z]+$/.test(args[i]); i++) flags += args[i].slice(1);
     if (args[i] === '--') i++;
     return flags.includes('s') && flags.includes('o') && args.slice(i).includes('allexport');
+}
+
+// The set options a shell turns on as it starts.
+const SHELLOPTS_ENV = /^SHELLOPTS\+?$/;
+
+/**
+ * Indexes of the words in a shell's arguments that are values of -o, +o, -O or
+ * +O (`bash -o allexport`, `-co allexport`). Each such letter in a cluster
+ * takes one of the following words, in order.
+ */
+function shellOptionValues(args) {
+    const values = new Set();
+    for (let i = 0; i < args.length; i++) {
+        if (values.has(i) || !/^[-+][a-zA-Z]+$/.test(args[i])) continue;
+        let next = i + 1;
+        for (const letter of args[i].slice(1)) if (letter === 'o' || letter === 'O') values.add(next++);
+    }
+    return values;
 }
 
 /**
