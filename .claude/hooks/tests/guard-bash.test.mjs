@@ -3400,6 +3400,13 @@ const functionEnvBlocked = [
     ['f() { git log -1; }; if true; then LD_PRELOAD=./x f; fi', 'LD_PRELOAD'],
     ['f() { git diff HEAD~1 HEAD; }; export GIT_EXTERNAL_DIFF=./x; f', 'GIT_EXTERNAL_DIFF'],
     ['f() { git diff HEAD~1 HEAD; }; GIT_EXTERNAL_DIFF=./x eval f', 'GIT_EXTERNAL_DIFF'],
+    ['export GIT_EXTERNAL_DIFF=./x; x=$(git diff HEAD~1 HEAD)', 'GIT_EXTERNAL_DIFF'],
+    ['f() { echo "$(git diff HEAD~1 HEAD)"; }; GIT_EXTERNAL_DIFF=./x f', 'GIT_EXTERNAL_DIFF'],
+    ['nice() { git diff HEAD~1 HEAD; }; GIT_EXTERNAL_DIFF=./x nice', 'GIT_EXTERNAL_DIFF'],
+    ['nice() { shellcheck x.sh; }; LD_PRELOAD=./x nice', 'LD_PRELOAD'],
+    ['env() { git log -1; }; LD_PRELOAD=./x env', 'LD_PRELOAD'],
+    ['f() { git log -1; }; GIT_PAGER=./x f; GIT_PAGER=cat f', 'GIT_PAGER'],
+    ['f() { git commit --amend; }; GIT_EDITOR=./x f; GIT_EDITOR=true f', 'GIT_EDITOR'],
 ];
 
 test('a variable that reaches a function call is checked against the function body', () => {
@@ -3414,6 +3421,8 @@ test('a function call with no risky variable is still allowed', () => {
     for (const command of [
         'f() { git log -1; }; f',
         'f() { git log -1; }; FOO=1 f',
+        'f() { git diff HEAD~1 HEAD; }; GIT_PAGER=cat f; cd /tmp',
+        'export GIT_PAGER=cat; x=$(git log -1)',
         'f() { python3 -m pytest; }; PYTHONDONTWRITEBYTECODE=1 f',
         'f() { echo hi; }; LD_PRELOAD=./x f',
     ]) {

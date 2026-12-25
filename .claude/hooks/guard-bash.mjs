@@ -2445,6 +2445,14 @@ function checkSegment(words, state) {
             if (w[0] === 'function' || (w[0] === 'coproc' && w[2] === '{')) w.shift();
             w.shift();
         }
+        // A call of a function that runs git or a pre-approved check: a variable in
+        // front of it reaches what the body runs, so it is recorded as exported, and
+        // checkCommand() reads the line again with it. Read before the wrappers
+        // below, since a function may be named like one (`nice`, `env`).
+        if (state.gitFunctions?.has(w[0])) {
+            for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
+            if (state.functionCalls) state.functionCalls.seen = true;
+        }
         // `GIT_CONFIG_COUNT[0]=0` is an assignment too (isAssignment() reads no subscript).
         if (w.length && /^\w*GIT_CONFIG\w*\[[^=]*\]\+?=/.test(w[0])) return blockSettingsEnvOverwrite(w[0]);
         // `PATH[0]=planted` assigns PATH itself the same way.
@@ -2649,13 +2657,6 @@ function checkSegment(words, state) {
         });
         return child;
     };
-    // A call of a function that runs git or a pre-approved check: a variable in
-    // front of it reaches what the body runs, so it is recorded as exported, and
-    // checkCommand() reads the line again with it.
-    if (state.gitFunctions?.has(w[0])) {
-        for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
-        if (state.functionCalls) state.functionCalls.seen = true;
-    }
     const env = { ...(state.exportedEnv ?? {}), ...inlineEnv };
     // A write redirection on a pre-approved checker or test command; see approvedRunnerRedirectRefusal().
     const runner = approvedRunner(cmd, args);
@@ -3151,7 +3152,11 @@ function pythonModule(args) {
 function recordExported(state, name, value) {
     const base = name.endsWith('+') ? name.slice(0, -1) : name;
     if (/^(GIT_CONFIG_|GIT_SSH)/i.test(base) || WATCHED_ENV.test(base) || PYTHON_ENV.test(base) || LOADER_ENV.test(base) || RUFF_WRITE_ENV.test(base) || SHELLOPTS_ENV.test(base)) {
-        (state.exportedEnv ??= {})[name] = value;
+        const exported = (state.exportedEnv ??= {});
+        // A risky value stays: the line is read again after its last assignment,
+        // and `GIT_PAGER=x f; GIT_PAGER=cat f` ran x in the first call.
+        if (Object.hasOwn(exported, name) && riskyVariable({ [name]: exported[name] }) !== undefined) return;
+        exported[name] = value;
     }
 }
 
@@ -3933,6 +3938,7 @@ export function checkCommand(command, state = {}) {
         const r = checkCommand(sub, state);
         if (r) return r;
     }
+    const exportedBefore = JSON.stringify(state.exportedEnv ?? {});
     for (const words of segments) {
         // Set again for each segment: a substitution above, or an eval string a
         // segment before this one ran, checks its own text with this same state
@@ -3949,6 +3955,15 @@ export function checkCommand(command, state = {}) {
         for (const words of segments) {
             state.line = command;
             const r = checkSegment(words, again);
+            if (r) return r;
+        }
+    }
+    // Substitutions were checked before the segments, so without what these export
+    // (`export GIT_EXTERNAL_DIFF=x; y=$(git diff)`): check them again with it.
+    // Only when this line changed the exports, so nesting does not repeat the work.
+    if (JSON.stringify(state.exportedEnv ?? {}) !== exportedBefore) {
+        for (const sub of substitutions) {
+            const r = checkCommand(sub, Object.assign(Object.create(state), { cwd: startCwd }));
             if (r) return r;
         }
     }
