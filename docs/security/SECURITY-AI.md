@@ -194,7 +194,11 @@ Git commands that could run a program, or read or write a file:
   `LD_LIBRARY_PATH` (any `LD_*`) and `BASH_ENV`, inline or exported, on git or
   on a pre-approved checker or test command. They run another file inside the
   approved command. A variable written in front of `eval`, a child shell,
-  `flock -c`, `find -exec` or `watch` counts for what it runs. `RUFF_OUTPUT_FILE` on ruff writes the report over the file
+  `flock -c`, `find -exec` or `watch` counts for what it runs. So does one
+  written in front of a call to a shell function defined on the same line, or
+  exported before that call. A `$(...)` is also checked with what the rest of
+  its line exports, and a risky value stays counted after a later harmless one.
+  `RUFF_OUTPUT_FILE` on ruff writes the report over the file
   it names, as `--output-file` does.
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
   can print a line of the file.

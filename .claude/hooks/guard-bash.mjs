@@ -2423,6 +2423,10 @@ function checkSegment(words, state) {
     if (state.allexport && [...words, hereString, heredocBody].some((a) => typeof a === 'string' && /\$\{[^}]*=/.test(a))) {
         return blockAllexportSetter('${NAME:=value}');
     }
+    for (const a of [...words, hereString, heredocBody]) {
+        if (typeof a !== 'string') continue;
+        for (const [, name] of a.matchAll(/\$\{(\w+):?=/g)) reassignExported(state, name, null);
+    }
     let w = words.slice();
     const inlineEnv = {};
     // The same NAME=value words in the order written: inlineEnv keeps only the
@@ -2445,7 +2449,18 @@ function checkSegment(words, state) {
             if (w[0] === 'function' || (w[0] === 'coproc' && w[2] === '{')) w.shift();
             w.shift();
         }
+        // A call of a function that runs git or a pre-approved check: a variable in
+        // front of it reaches what the body runs, so it is recorded as exported, and
+        // checkCommand() reads the line again with it. Read before the wrappers
+        // below, since a function may be named like one (`nice`, `env`).
+        if (state.gitFunctions.has(w[0])) {
+            for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
+            state.functionCalls.seen = true;
+        }
         // `GIT_CONFIG_COUNT[0]=0` is an assignment too (isAssignment() reads no subscript).
+        // `NAME[0]=x` sets NAME itself, and it keeps its export.
+        const element = w.length ? /^(\w+)\[[^=]*\]\+?=/.exec(w[0]) : null;
+        if (element) reassignExported(state, element[1], null);
         if (w.length && /^\w*GIT_CONFIG\w*\[[^=]*\]\+?=/.test(w[0])) return blockSettingsEnvOverwrite(w[0]);
         // `PATH[0]=planted` assigns PATH itself the same way.
         const subscripted = w.length ? /^([^=]*\[[^=]*\]\+?)=/.exec(w[0]) : null;
@@ -2453,7 +2468,10 @@ function checkSegment(words, state) {
         if (!w.length) {
             // Only assignments: they set shell variables, and an exported one keeps its export.
             // After `set -a` every one is exported, as `export NAME=value` would (see setsAllexport()).
-            if (state.allexport) for (const k of Object.keys(inlineEnv)) recordExported(state, k, inlineEnv[k]);
+            for (const [k, v] of Object.entries(inlineEnv)) {
+                if (state.allexport) recordExported(state, k, v);
+                reassignExported(state, k, v);
+            }
             const name = Object.keys(inlineEnv).find((k) => k.includes('GIT_CONFIG'));
             if (name !== undefined) return blockSettingsEnvOverwrite(`${name}=${inlineEnv[name]}`);
             // `HOME=planted;` / `PATH=planted:$PATH;` reach every later git.
@@ -2672,6 +2690,14 @@ function checkSegment(words, state) {
     // declare sets is exported as well: `read`, `printf -v`, `for`, `getopts`
     // and the rest below. Their names are not followed, so they are refused.
     if (state.allexport && setsVariable(cmd, args)) return blockAllexportSetter(cmd);
+    // Without it, an already exported name they set keeps its export, with a
+    // value this hook does not read. `-aNAME` and `-vNAME` hold the name too.
+    if (setsVariable(cmd, args)) {
+        for (const a of args) {
+            const name = /^(?:-[A-Za-z]*?[av])?([A-Za-z_]\w*)/.exec(a)?.[1];
+            if (name !== undefined) reassignExported(state, name, null);
+        }
+    }
 
     // A nameref (`declare -n r=GIT_CONFIG_COUNT`) makes a later `unset r`
     // remove the variable it points to, and `unset r` itself looks harmless.
@@ -2687,7 +2713,8 @@ function checkSegment(words, state) {
     }
     // `declare +x NAME` un-exports NAME, as `export -n NAME` does; both are
     // recorded so the GIT_CONFIG_* rule in checkGit() refuses a later git.
-    if (cmd === 'export' || ((cmd === 'declare' || cmd === 'typeset') && args.some((a) => /^[-+][a-zA-Z]*x/.test(a)))) {
+    // `local -x` exports too.
+    if (cmd === 'export' || ((cmd === 'declare' || cmd === 'typeset' || cmd === 'local') && args.some((a) => /^[-+][a-zA-Z]*x/.test(a)))) {
         for (const a of args) {
             if (a.startsWith('GH_REPO=')) state.exportedGhRepo = a.slice(8);
             // `export GH_REPO+=X` appends to a value this hook may not know: no known repository.
@@ -2696,16 +2723,25 @@ function checkSegment(words, state) {
             // `export NAME+=value` appends to NAME; it is kept as `NAME+`, which riskyEnv() reads as NAME.
             const eq = a.indexOf('=');
             const name = eq === -1 ? a : a.slice(0, eq);
+            if (name === 'GH_REPO' || name === 'GH_REPO+') state.ghRepoExported = true;
             // `export HOME=planted`, `declare -x PATH=planted:$PATH`.
             if (eq !== -1 && CONFIG_REACH_ENV.test(name)) return blockConfigReach(`${cmd} ${a}`);
             recordExported(state, name, eq === -1 ? null : a.slice(eq + 1));
         }
-        return null;
+        // A `local` GH_REPO ends with its function: no known repository.
+        if (cmd === 'local' && args.some((a) => /^GH_REPO(\+?=|$)/.test(a))) state.exportedGhRepo = null;
+        // `local` goes on to the checks on the names it sets, below.
+        if (cmd !== 'local') return null;
     }
     if (cmd === 'declare' || cmd === 'typeset' || cmd === 'local' || cmd === 'readonly') {
-        // Under `set -a` the variable these create is exported too.
-        if (state.allexport) {
-            for (const a of args) if (assignedName(a) !== null) recordExported(state, a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1));
+        // Under `set -a` the variable these create is exported too, and without
+        // it an already exported name stays exported.
+        for (const a of args) {
+            if (assignedName(a) === null) continue;
+            const name = a.slice(0, a.indexOf('='));
+            const value = a.slice(a.indexOf('=') + 1);
+            if (state.allexport) recordExported(state, name, value);
+            reassignExported(state, name, value);
         }
         // `declare $v=0` sets the name $v holds: refused like `unset $v`.
         const op = args.find((a) => assignedName(a) !== null && removesSettingsEnv(assignedName(a)));
@@ -3144,8 +3180,31 @@ function pythonModule(args) {
 function recordExported(state, name, value) {
     const base = name.endsWith('+') ? name.slice(0, -1) : name;
     if (/^(GIT_CONFIG_|GIT_SSH)/i.test(base) || WATCHED_ENV.test(base) || PYTHON_ENV.test(base) || LOADER_ENV.test(base) || RUFF_WRITE_ENV.test(base) || SHELLOPTS_ENV.test(base)) {
-        (state.exportedEnv ??= {})[name] = value;
+        const exported = (state.exportedEnv ??= {});
+        // A risky value stays: the line is read again after its last assignment,
+        // and `GIT_PAGER=x f; GIT_PAGER=cat f` ran x in the first call.
+        if (Object.hasOwn(exported, name) && riskyVariable({ [name]: exported[name] }) !== undefined) return;
+        exported[name] = value;
     }
+}
+
+/**
+ * A shell assignment to a name that is already exported changes what later
+ * commands read: `export GIT_PAGER=cat; GIT_PAGER=./x`. A null value is one
+ * this hook cannot read. `key` may end in `+`, for `+=`.
+ */
+function reassignExported(state, key, value) {
+    const name = key.endsWith('+') ? key.slice(0, -1) : key;
+    if (name === 'GH_REPO') {
+        // Appended to, or set by a builtin: no known repository. Naming this
+        // repository restores nothing: the assignment may be in a function
+        // that is never called, or local to one.
+        const repo = key === name ? value : null;
+        if (state.ghRepoExported && !(repo !== null && isTarget(repo))) state.exportedGhRepo = repo;
+        return;
+    }
+    const exported = state.exportedEnv ?? {};
+    if (Object.hasOwn(exported, name) || Object.hasOwn(exported, `${name}+`)) recordExported(state, key, value);
 }
 
 /**
@@ -3900,6 +3959,9 @@ export function checkCommand(command, state = {}) {
     if (mentionsCdpath(command, segments)) state.cdpath = true;
     if (mentionsLink(command, segments)) state.linking = true;
     const startedInProject = cwdInProject(state);
+    const startCwd = state.cwd;
+    // One object shared down the chain of child states, as gitFunctions is.
+    state.functionCalls ??= {};
     // Functions defined on a line that runs git, kept on the state so an eval
     // string or trap action of this line, which is read apart, still knows them (#272).
     // One set shared down the chain of child states, so a name an eval string or
@@ -3919,6 +3981,9 @@ export function checkCommand(command, state = {}) {
     const written = checkWrittenAssignments(command, state.integers);
     if (written) return written;
     const substitutions = extractSubstitutions(command);
+    // Taken before the substitutions are read: a call inside one records exports too.
+    const exportsText = () => JSON.stringify({ ...state.exportedEnv });
+    const exportedBefore = exportsText();
     for (const sub of substitutions) {
         const r = checkCommand(sub, state);
         if (r) return r;
@@ -3930,6 +3995,26 @@ export function checkCommand(command, state = {}) {
         state.line = command;
         const r = checkSegment(words, state);
         if (r) return r;
+    }
+    // A function body is written before the call, so it was read above without the
+    // variables set in front of the call or exported after the definition
+    // (`f() { git diff; }; GIT_EXTERNAL_DIFF=x f`). Read the line again with them.
+    if (state.functionCalls.seen && Object.keys(state.exportedEnv ?? {}).length) {
+        const again = Object.assign(Object.create(state), { cwd: startCwd });
+        for (const words of segments) {
+            state.line = command;
+            const r = checkSegment(words, again);
+            if (r) return r;
+        }
+    }
+    // Substitutions were checked before the segments, so without what these export
+    // (`export GIT_EXTERNAL_DIFF=x; y=$(git diff)`): check them again with it.
+    // Only when this line changed the exports, so nesting does not repeat the work.
+    if (exportsText() !== exportedBefore) {
+        for (const sub of substitutions) {
+            const r = checkCommand(sub, Object.assign(Object.create(state), { cwd: startCwd }));
+            if (r) return r;
+        }
     }
     // Read after every segment's own rules, so a refusal they give keeps its message.
     for (const words of segments) {
