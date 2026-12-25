@@ -49,7 +49,8 @@
 //     fetch|pull|clone|ls-remote|archive, which run the named program;
 //     GIT_* / PAGER / EDITOR variables (inline or exported) other than
 //     identity and no-op pagers (GIT_EXTERNAL_DIFF=, GIT_TRACE=FILE, GIT_DIR=, ...).
-//     After `set -a` (or `set -o allexport`, `shopt -so allexport`, the same in
+//     After `set -a` (or `set -o allexport`, `shopt -so allexport`, a child
+//     shell started with `bash -a`, `-o allexport` or SHELLOPTS set, the same in
 //     an eval string, a `source /dev/stdin` text or a trap action, or a set word
 //     bash expands such as `set -$o`) a plain assignment of one of them counts
 //     as an export, as `declare -x` and `typeset -x` do, and read, printf -v,
@@ -108,7 +109,12 @@
 //     >.claude/hooks/guard-bash.mjs` truncates the hook under an allow rule
 //     meant for a read-only check (#302); the same write after a group that
 //     holds one (`{ shellcheck --version; } >FILE`, a subshell, `if`, `for`,
-//     or a call of a function defined on that line) is refused too.
+//     or a call of a function defined on that line), or on an `eval` or
+//     `source /dev/stdin` that runs one, is refused too.
+//   - the same commands, and git, with LD_* (LD_PRELOAD, LD_AUDIT,
+//     LD_LIBRARY_PATH) or BASH_ENV set inline or exported, which run another
+//     file inside the approved one; ruff with RUFF_OUTPUT_FILE, which writes
+//     its report over the file it names.
 //   - `git log` and `git show` from a shell or wrapper that has left the
 //     checkout (cd, pushd, `env -C`, a session directory outside it), also
 //     inside a substitution, unless `git -C` brings git back inside: they
@@ -527,10 +533,37 @@ const PYTHON_SAFE_ENV = new Set([
     'PYTEST_DISABLE_PLUGIN_AUTOLOAD',
 ]);
 
-/** Name of the first risky variable in an env map ({ NAME: value | null }): riskyEnv() plus the python variables above. */
+// Variables that make a program run another file before its own first line:
+// the dynamic linker loads the libraries LD_PRELOAD and LD_AUDIT name, and
+// searches the folder LD_LIBRARY_PATH names, for every program; bash runs the
+// file BASH_ENV names before any script, so the scripts a test run starts
+// read it too.
+const LOADER_ENV = /^(LD_|BASH_ENV\+?$)/;
+
+/**
+ * Name of the first risky variable in an env map ({ NAME: value | null }):
+ * riskyEnv() plus the python and code-loading variables above.
+ */
 function riskyVariable(env) {
     return Object.keys(env).find(
-        (k) => riskyEnv({ [k]: env[k] }) !== undefined || (PYTHON_ENV.test(k) && !PYTHON_SAFE_ENV.has(k))
+        (k) => riskyEnv({ [k]: env[k] }) !== undefined || (PYTHON_ENV.test(k) && !PYTHON_SAFE_ENV.has(k)) || LOADER_ENV.test(k)
+    );
+}
+
+// The variable form of ruff's --output-file: the report goes over the file it names.
+const RUFF_WRITE_ENV = /^RUFF_OUTPUT_FILE\+?$/;
+
+/**
+ * The refusal for a pre-approved checker or test command (approvedRunner())
+ * started with a variable that loads code into it or, for ruff, names the
+ * file it writes; null when there is none.
+ */
+function approvedRunnerEnvRefusal(runner, env) {
+    const key = Object.keys(env).find((k) => LOADER_ENV.test(k) || (runner === 'ruff' && RUFF_WRITE_ENV.test(k)));
+    if (key === undefined) return null;
+    return block(
+        `Blocked: \`${runner}\` with ${key} set; LD_* and BASH_ENV run another file inside a pre-approved check, and ` +
+            'RUFF_OUTPUT_FILE makes ruff write its report over the file it names. Run the check without it.'
     );
 }
 
@@ -2558,7 +2591,12 @@ function checkSegment(words, state) {
         // `watch CMD...` joins its words and runs them with `sh -c` (with -x it runs
         // them directly; the words are also looked through below, so both readings
         // are checked). `flock FILE -c CMD` runs CMD with `sh -c`.
-        const inner = () => Object.assign(Object.create(state), chdir ? { cwd: null } : {});
+        // A variable written in front is in the environment of that command, so
+        // it is recorded as exported, as for eval below.
+        const inner = () => {
+            for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
+            return Object.assign(Object.create(state), chdir ? { cwd: null } : {});
+        };
         if (cmd === 'watch') {
             const r = checkCommand(w.slice(idx).join(' '), inner());
             if (r) return r;
@@ -2595,9 +2633,13 @@ function checkSegment(words, state) {
     // holds for the rest of the line. Both are read so for every nested text,
     // `bash -c` included, which only refuses more: the export map is shared,
     // and allexport set on in a child is set on here, while `set +a` there
-    // leaves it as it is.
+    // leaves it as it is. A variable written in front of the command
+    // (`LD_PRELOAD=x eval 'git log'`) is in the environment of what its text
+    // runs, so it is recorded as exported, and stays so for the rest of the
+    // line, which only refuses more.
     const nested = () => {
         state.exportedEnv ??= {};
+        for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
         const child = Object.create(here);
         Object.defineProperty(child, 'allexport', {
             get: () => state.allexport,
@@ -2613,6 +2655,8 @@ function checkSegment(words, state) {
     if (runner !== null) {
         const written = approvedRunnerRedirectRefusal(runner, words.outs);
         if (written) return written;
+        const loaded = approvedRunnerEnvRefusal(runner, env);
+        if (loaded) return loaded;
     }
 
     // `set -a` (allexport) exports every variable assigned after it, so a plain
@@ -2797,9 +2841,9 @@ function checkSegment(words, state) {
         if (tokenize(text).some(changesDirectory)) state.cwd = null;
         const inner = checkCommand(text, nested());
         if (inner) return inner;
-        return holdsGit(text, state.gitFunctions) ? evalRedirectRefusal(words.outs, stdinFrom, 'a source') : null;
+        return holdsGit(text, state.gitFunctions, 0, true) ? evalRedirectRefusal(words.outs, stdinFrom, 'a source') : null;
     }
-    if (cmd === 'find') return checkFindExec(args, here);
+    if (cmd === 'find') return checkFindExec(args, nested());
     if (cmd === 'shellcheck') {
         return (
             checkSecretFileRead(cmd, args, stdinFrom, true) ??
@@ -2829,18 +2873,32 @@ function checkSegment(words, state) {
         // Other shells run the first non-option word after -c
         // (`sh -c -- 'cmd'`, `sh -c -x 'cmd'`).
         let scripts;
+        // `bash -a -c '...'` starts the child with allexport on, so its text
+        // exports as after `set -a`, also when it comes in on stdin.
+        let armed = false;
+        // The words -o and -O take as their values are no script and no operand.
+        const values = shellOptionValues(args);
+        const isOption = (a, i) => values.has(i) || a.startsWith('-') || /^\+[a-zA-Z]+$/.test(a);
         if (cmd === 'fish') scripts = fishScripts(args);
         else {
             const c = args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(a));
-            const script = c === -1 ? undefined : args.slice(c + 1).find((a) => !a.startsWith('-'));
-            scripts = script === undefined ? [] : [script];
+            const at = c === -1 ? -1 : args.findIndex((a, i) => i > c && !isOption(a, i));
+            scripts = at === -1 ? [] : [args[at]];
+            // zsh and ksh take the option name attached (`-c -oerrexit 'cmd'`), so
+            // the word bash reads as -o's value is their script: check it too.
+            const plain = c === -1 ? undefined : args.slice(c + 1).find((a) => !a.startsWith('-'));
+            if (plain !== undefined && plain !== args[at]) scripts.push(plain);
+            // bash also reads its options from SHELLOPTS in its environment
+            // (`env SHELLOPTS=allexport bash -c ...`); any value counts.
+            armed = shellSetsAllexport(at === -1 ? args : args.slice(0, at)) || Object.keys(env).some((k) => SHELLOPTS_ENV.test(k));
         }
+        const child = () => (armed ? Object.create(nested(), { allexport: { value: true, writable: true } }) : nested());
         for (const script of scripts) {
             // `bash -c "$(cat install.sh)"`: the whole script text is the installer.
             if (/^\$\([\s\S]*\)$|^`[\s\S]*`$/.test(script.trim()) && extractSubstitutions(script).some(readsProtected)) {
                 return blockProtected(`\`${cmd} -c\` reading a protected script`);
             }
-            const r = checkCommand(script, nested());
+            const r = checkCommand(script, child());
             if (r) return r;
         }
         // A -c after the first operand is only a positional parameter: the operand
@@ -2864,9 +2922,10 @@ function checkSegment(words, state) {
         }
         const target = args.find(isProtected);
         if (!syntaxOnly && target !== undefined) return blockProtected(`\`${cmd} ${target}\``);
-        // No script operand: the shell reads its program from stdin
-        // (`cat install.sh | bash`, `bash -s < install.sh`).
-        if (!syntaxOnly && !args.some((a) => !a.startsWith('-'))) {
+        // No script operand, or -s, which makes the operands positional
+        // parameters: the shell reads its program from stdin
+        // (`cat install.sh | bash`, `bash -s x < install.sh`).
+        if (!syntaxOnly && (args.some((a) => /^-[a-zA-Z]*s[a-zA-Z]*$/.test(a)) || args.every(isOption))) {
             const feeders = [];
             for (let p = pipedFrom; p; p = p.pipedFrom) feeders.push(p);
             // `bash <<< "$(cat install.sh)"`: the here-string expands to the installer.
@@ -2880,7 +2939,7 @@ function checkSegment(words, state) {
             // A literal `echo`/`printf` payload piped in is a script too.
             for (const text of [heredocBody, hereString, ...feeders.flatMap((f) => [f.heredocBody, f.hereString, literalPayload(f)])]) {
                 if (text === undefined) continue;
-                const r = checkCommand(text, nested());
+                const r = checkCommand(text, child());
                 if (r) return r;
             }
         }
@@ -2891,7 +2950,7 @@ function checkSegment(words, state) {
         const inner = checkCommand(text, nested());
         if (inner) return inner;
         // Read after the text, so a function it defines is known (`eval 'f() { git diff HEAD; }'; eval f >.env`).
-        return holdsGit(text, state.gitFunctions) ? evalRedirectRefusal(words.outs, stdinFrom) : null;
+        return holdsGit(text, state.gitFunctions, 0, true) ? evalRedirectRefusal(words.outs, stdinFrom) : null;
     }
     // A trap action runs in this shell, before every simple command for DEBUG:
     // `trap 'exec <.env' DEBUG; git log --stdin` opens the file for that git.
@@ -3084,7 +3143,7 @@ function pythonModule(args) {
  */
 function recordExported(state, name, value) {
     const base = name.endsWith('+') ? name.slice(0, -1) : name;
-    if (/^(GIT_CONFIG_|GIT_SSH)/i.test(base) || WATCHED_ENV.test(base) || PYTHON_ENV.test(base)) {
+    if (/^(GIT_CONFIG_|GIT_SSH)/i.test(base) || WATCHED_ENV.test(base) || PYTHON_ENV.test(base) || LOADER_ENV.test(base) || RUFF_WRITE_ENV.test(base) || SHELLOPTS_ENV.test(base)) {
         (state.exportedEnv ??= {})[name] = value;
     }
 }
@@ -3133,6 +3192,36 @@ function shoptSetsAllexport(args) {
     for (; i < args.length && /^-[a-zA-Z]+$/.test(args[i]); i++) flags += args[i].slice(1);
     if (args[i] === '--') i++;
     return flags.includes('s') && flags.includes('o') && args.slice(i).includes('allexport');
+}
+
+// The set options a shell turns on as it starts.
+const SHELLOPTS_ENV = /^SHELLOPTS\+?$/;
+
+/**
+ * Indexes of the words in a shell's arguments that are values of -o, +o, -O or
+ * +O (`bash -o allexport`, `-co allexport`). Each such letter in a cluster
+ * takes one of the following words, in order. The word after --rcfile or
+ * --init-file is its value too.
+ */
+function shellOptionValues(args) {
+    const values = new Set();
+    for (let i = 0; i < args.length; i++) {
+        if (!values.has(i) && (args[i] === '--rcfile' || args[i] === '--init-file')) values.add(i + 1);
+        if (values.has(i) || !/^[-+][a-zA-Z]+$/.test(args[i])) continue;
+        let next = i + 1;
+        for (const letter of args[i].slice(1)) if (letter === 'o' || letter === 'O') values.add(next++);
+    }
+    return values;
+}
+
+/**
+ * Whether the option words a shell is started with (`bash -a`, `-ac`,
+ * `-o allexport`) turn allexport on in it. A word bash expands first is read
+ * as turning it on, and a later `+a` is not read as turning it off, which
+ * only refuses more.
+ */
+function shellSetsAllexport(options) {
+    return options.some((a) => /^-[a-zA-Z]*a/.test(a) || a === 'allexport' || EXPANDED_WORD.test(a));
 }
 
 /**
@@ -3253,8 +3342,8 @@ function holdsGit(text, calls, depth = 0, runners = false) {
 }
 
 /**
- * The redirections written on an eval whose text runs git or calls a shell
- * function that does. bash opens them before eval reads its text, and every
+ * The redirections written on an eval whose text runs git or a pre-approved
+ * checker or test command, or calls a shell function that does. bash opens them before eval reads its text, and every
  * command the text runs inherits them, as for a group: `eval git diff HEAD
  * >.env` truncates the file, `eval 'git log --stdin' <.env` prints its first
  * line, and `f() { git diff HEAD; }; eval f >.env` does the same through f.
@@ -3263,13 +3352,13 @@ function evalRedirectRefusal(outs, stdinFrom, what = 'an eval') {
     const written = (outs ?? []).find(writesPath);
     if (written !== undefined) {
         return block(
-            `Blocked: \`>${written}\` is written on ${what} whose text runs git, and bash opens it for writing ` +
-                `before the text runs, so the file is truncated before git starts (\`eval git diff HEAD >.env\`). ${WRITE_ADVICE}`
+            `Blocked: \`>${written}\` is written on ${what} whose text runs git or a pre-approved check, and bash opens it for writing ` +
+                `before the text runs, so the file is truncated before the command starts (\`eval git diff HEAD >.env\`). ${WRITE_ADVICE}`
         );
     }
     if (stdinFrom !== undefined && (unsafeInputTarget(stdinFrom) || DUP_FD.test(stdinFrom))) {
         return block(
-            `Blocked: \`<${stdinFrom}\` is written on ${what} whose text runs git, and every command the text runs ` +
+            `Blocked: \`<${stdinFrom}\` is written on ${what} whose text runs git or a pre-approved check, and every command the text runs ` +
                 "reads that input, so git log --stdin prints its lines (`eval 'git log --stdin' <.env`). " +
                 READ_ADVICE
         );

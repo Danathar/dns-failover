@@ -177,8 +177,10 @@ Git commands that could run a program, or read or write a file:
   >.claude/hooks/guard-bash.mjs` would replace the hook under an allow rule
   meant for a read-only check. The same write written after a group that holds
   one of them (`{ shellcheck --version; } >notes.txt`, a subshell, `if`, `for`,
-  or a call of a function defined on that line) is refused as well. After
-  `set -a` (or `set -o allexport`, `shopt -so allexport`, the same inside an
+  or a call of a function defined on that line), or on an `eval` that runs one
+  (`eval 'shellcheck --version' >notes.txt`), is refused as well. After
+  `set -a` (or `set -o allexport`, `shopt -so allexport`, a child shell started
+  with `bash -a`, `bash -o allexport` or `SHELLOPTS` set, the same inside an
   `eval` string, a `source /dev/stdin` text or a `trap` action, or a `set`
   word bash expands such as `set -$o` or `set $opts`) a plain assignment of a
   watched variable (`GIT_EXTERNAL_DIFF=./helper`) counts as an export, as
@@ -188,6 +190,12 @@ Git commands that could run a program, or read or write a file:
   `wait -p`) and `${NAME:=value}` are refused, since the hook does not follow
   which name they export. `2>&1`, `>&2`, `>/dev/null` and `</dev/null` are
   not refused.
+- **Variable that loads code or writes a file:** `LD_PRELOAD`, `LD_AUDIT`,
+  `LD_LIBRARY_PATH` (any `LD_*`) and `BASH_ENV`, inline or exported, on git or
+  on a pre-approved checker or test command. They run another file inside the
+  approved command. A variable written in front of `eval`, a child shell,
+  `flock -c`, `find -exec` or `watch` counts for what it runs. `RUFF_OUTPUT_FILE` on ruff writes the report over the file
+  it names, as `--output-file` does.
 - **Option that reads a file:** `git --shallow-file FILE`, whose error message
   can print a line of the file.
 - **Named repository:** `--git-dir`, `--bare` and `--work-tree` before the git
