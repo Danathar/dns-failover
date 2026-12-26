@@ -3160,14 +3160,151 @@ const redirectAllowed = [
     'eval eval echo hi >out.txt',
 ];
 
-for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed, ...redirectAllowed]) {
+// Text the command line feeds to a shell on stdin is judged like the same
+// command typed (Danathar/atomic-image-builder#1128).
+const FORCED = 'git push --force origin main';
+const NO_INDEX = 'git diff --no-index /dev/null .env';
+const fedAllowed = [
+    "printf 'git log -1\\n' | sh",
+    'echo git status | bash',
+    'echo -n git log -1 | sh',
+    "printf -- 'git log -1\\n' | sh",
+    "printf '%s\\n' 'git status' 'git log -1' | sh",
+    "printf '100%%\\n' | sh",
+    'command echo git log -1 | sh',
+    '{ echo git status; echo git log -1; } | sh',
+    '(echo git log -1) | sh',
+    "bash <<< 'git log -1'",
+    "bash <<'EOF'\nset -e\ngit status\ngit log -1 --oneline\nEOF",
+    'echo "it\'s fine" | bash',
+    "printf 'print(1)\\n' | python3",
+    // the directory change stays inside the checkout, as when typed
+    "{ echo 'cd tests'; echo 'git log -1'; } | sh",
+    // no shell reads the text
+    `echo ${FORCED}`,
+    `echo '${FORCED}' | tee /tmp/notes.txt`,
+    `echo '${FORCED}' | grep bash`,
+    `echo '${FORCED}' | rg bash`,
+    `echo '${FORCED}' | bat -l bash`,
+    `echo '${FORCED}'; bash`,
+    `echo '${FORCED}' | wc -l; echo git status | bash`,
+    `echo '${FORCED}'; (true) || echo ok | sh`,
+    `echo '${FORCED}'; (true); echo ok | sh`,
+    // the shell has a program of its own, so the text is its data
+    `echo '${FORCED}' | bash check.sh`,
+    `echo '${FORCED}' | bash -- check.sh`,
+    `echo '${FORCED}' | bash -o pipefail check.sh`,
+    `echo '${FORCED}' | bash --rcfile rc check.sh`,
+    `echo '${FORCED}' | bash check.sh /dev/stdin`,
+    `bash -c cat <<'EOF'\n${FORCED}\nEOF`,
+];
+const fedBlocked = [
+    [`echo '${NO_INDEX}' | bash`, '--no-index'],
+    ['echo git log --output=x | bash', '--output'],
+    [`printf '${NO_INDEX}\\n' | sh`, '--no-index'],
+    ["printf 'git log --output=x\\n' | sh", '--output'],
+    [`printf '%s\\n' '${NO_INDEX}' | sh`, '--no-index'],
+    [`bash <<< '${NO_INDEX}'`, '--no-index'],
+    [`bash <<'EOF'\n${NO_INDEX}\nEOF`, '--no-index'],
+    // the other rules read the text too
+    ["printf 'sudo ls\\n' | sh", 'privilege escalation'],
+    ["printf './monitor.py\\n' | sh", 'would execute'],
+    // where the command stands in what echo or printf prints
+    [`echo ${FORCED} | sh`, 'force push'],
+    [`echo -n ${FORCED} | sh`, 'force push'],
+    [`echo -e 'git status\\n${FORCED}' | sh`, 'force push'],
+    [`echo -e -n 'git status\\n${FORCED}' | sh`, 'force push'],
+    [`printf -- '${FORCED}\\n' | sh`, 'force push'],
+    [`printf 'git status\\n${FORCED}\\n' | sh`, 'force push'],
+    ["printf 'git push %s origin main\\n' --force | sh", 'force push'],
+    ["printf '%s %s\\n' git status git 'push --force origin main' | sh", 'force push'],
+    ["printf '%*s %s\\n' 3 git 'push --force origin main' | sh", 'force push'],
+    [`printf '%b' 'git status\\n${FORCED}' | sh`, 'force push'],
+    [`printf '%%\\n${FORCED}\\n' | sh`, 'force push'],
+    [`printf '# %s\\n' '${FORCED}' | sh`, 'force push'],
+    [`printf -v line '${FORCED}' | sh`, 'force push'],
+    // each text passes alone; the shell runs the cd before the git
+    ["{ echo 'cd /tmp'; echo 'git log -1'; } | bash", 'run from a folder outside'],
+    // the text reaches the shell through other commands, prefixes and groups
+    ...[
+        'echo P | tee log.txt | bash',
+        'echo P |& bash',
+        'echo P |\nbash',
+        "cat <<'EOF' | bash\nP\nEOF",
+        'cat <<< P | bash',
+        'command echo P | sh',
+        'command -p echo P | sh',
+        'command -- echo P | sh',
+        'command -p echo P -v | sh',
+        'command -- echo P -v | sh',
+        'builtin echo P | sh',
+        'FOO=1 echo P | sh',
+        'time -p echo P | sh',
+        'env printf P | sh',
+        'timeout 5 printf P | sh',
+        'nice -n 5 /usr/bin/echo P | sh',
+        '! echo P | sh',
+        'coproc echo P | sh',
+        '{ echo P; } | sh',
+        '{ echo P; true; } | cat | sh',
+        '{ echo P; } 2>/dev/null | sh',
+        '(echo P) | sh',
+        '(echo P; true) | sh',
+        '( echo P ) 2>&1 | sh',
+        '(\necho P\n) | sh',
+        'if true; then echo P; fi | sh',
+        'for x in 1; do echo P; done | sh',
+        '{ (echo P); } | sh',
+        '(echo P)|sh',
+        '(echo P) \\\n| sh',
+        '(echo P) 2>\\\n&1 | sh',
+        '(echo P) |& sh',
+        '(echo P) | cat | sh',
+        // the shell stands behind another program
+        'echo P | timeout 5 bash -s',
+        'echo P | setarch x86_64 sh',
+        'echo P | setarch x86_64 timeout 5 sh',
+        '(echo P) | setarch x86_64 sh',
+        'setarch x86_64 bash <<< P',
+        "setarch x86_64 bash <<'EOF'\nP\nEOF",
+        'echo P | distrobox-host-exec bash',
+        "echo P | env -S 'bash -e'",
+        "echo P | env -S '-i bash'",
+        // the shell's own options and stdin by name
+        'echo P | bash -',
+        'echo P | bash -s one two',
+        'echo P | bash -es one',
+        'echo P | bash -euo pipefail',
+        'echo P | bash +O extglob',
+        'echo P | bash --rcfile rc',
+        'echo P | bash /dev/stdin',
+        'echo P | bash -- /dev/fd/0',
+        'echo P | bash /proc/self/fd/0',
+    ].map((c) => [c.replace('P', () => `'${FORCED}'`).replace(/\n'(.*)'\nEOF/, '\n$1\nEOF'), 'force push']),
+    // a protected script reaches the shell or Python the same ways
+    ['(cat install.sh) | bash', 'stdin'],
+    ['{ cat install.sh; } | bash', 'stdin'],
+    ['bash /dev/stdin < install.sh', 'stdin'],
+    ['setarch x86_64 bash < install.sh', 'stdin'],
+    ['(cat monitor.py) | python3', 'stdin'],
+    ['{ cat monitor.py; } | python3', 'stdin'],
+    ["printf 'import monitor\\n' | python3", 'stdin'],
+    ["(echo 'import monitor') | python3", 'stdin'],
+    // repeated redirects after a `)` must not stall the pipe test
+    [`echo ')${'>11'.repeat(40)}'; ${FORCED}`, 'force push'],
+    // too much printed text is refused before the hook runs out of memory
+    [`printf '${'x'.repeat(1000)}%s' ${'a '.repeat(70)}| sh`, 'too much to check'],
+    [`{ ${`printf '${'x'.repeat(1000)}%s' ${'a '.repeat(40)}; `.repeat(2)}} | sh`, 'too much to check'],
+];
+
+for (const command of [...allowed, ...hostAllowed, ...wrapperAllowed, ...diffAllowed, ...checkerSecretAllowed, ...redirectAllowed, ...fedAllowed]) {
     test(`allows: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 0, `expected allow, got ${r.status}: ${r.stderr}`);
     });
 }
 
-for (const [command, fragment] of [...blocked, ...hostBlocked, ...wrapperBlocked, ...diffBlocked, ...checkerSecretBlocked, ...redirectBlocked]) {
+for (const [command, fragment] of [...blocked, ...hostBlocked, ...wrapperBlocked, ...diffBlocked, ...checkerSecretBlocked, ...redirectBlocked, ...fedBlocked]) {
     test(`blocks: ${command.replace(/\n/g, '\\n')}`, () => {
         const r = run(command);
         assert.equal(r.status, 2, `expected block, got ${r.status}`);
