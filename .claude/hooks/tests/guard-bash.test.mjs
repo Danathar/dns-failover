@@ -3171,6 +3171,15 @@ const fedAllowed = [
     "printf -- 'git log -1\\n' | sh",
     "printf '%s\\n' 'git status' 'git log -1' | sh",
     "printf '100%%\\n' | sh",
+    // text printed without a line ending, and escapes, that spell harmless commands
+    "(echo -n 'git log '; echo -1) | sh",
+    "printf '\\x67it status\\n' | sh",
+    // `%%` prints one `%`; only -e, %b and the format decode escapes; the format runs once when it takes no argument
+    "printf 'su%%do ls\\n' | sh",
+    `printf '%s\\n' 'echo a\\n${FORCED}' | sh`,
+    `echo 'echo a\\n${FORCED}' | bash`,
+    `echo -n 'echo a\\n${FORCED}' | bash`,
+    "printf 'git log -1\\n' extra | sh",
     'command echo git log -1 | sh',
     '(echo git status; echo git log -1) | sh',
     '(echo git log -1) | sh',
@@ -3223,6 +3232,28 @@ const fedBlocked = [
     [`printf '%%\\n${FORCED}\\n' | sh`, 'force push'],
     [`printf '# %s\\n' '${FORCED}' | sh`, 'force push'],
     [`printf -v line '${FORCED}' | sh`, 'force push'],
+    // only leading words made of -n, -e and -E alone are echo's options
+    [`echo -ne 'git status\\n${FORCED}' | sh`, 'force push'],
+    [`echo '-n;${FORCED}' | sh`, 'force push'],
+    [`echo '${FORCED}-e' | sh`, 'force push'],
+    // a conversion with flags or a `*` width, and one with no argument left
+    ["printf 'git push %-5s origin main\\n' --force | sh", 'force push'],
+    ["printf 'git push %*s origin main\\n' 3 --force | sh", 'force push'],
+    ["printf 'git push %s--force origin main\\n' | sh", 'force push'],
+    // text printed without a line ending is completed by the next
+    ["(echo -n 'git log '; echo '--output=x') | sh", '--output'],
+    ["(printf 'git log '; printf -- '--output=x\\n') | sh", '--output'],
+    ["(echo -e 'git log \\c'; echo '--output=x') | sh", '--output'],
+    ["printf x; (printf 'git log '; echo '--output=x') | sh", '--output'],
+    // numeric escapes
+    ["printf '\\x73udo ls\\n' | sh", 'privilege escalation'],
+    ["echo -e '\\x73udo ls' | sh", 'privilege escalation'],
+    ["echo -e '\\0163udo ls' | sh", 'privilege escalation'],
+    ["printf '%b' '\\x73udo ls' | sh", 'privilege escalation'],
+    ["printf '%b' '\\0163udo ls' | sh", 'privilege escalation'],
+    ["printf '\\163udo ls\\n' | sh", 'privilege escalation'],
+    ["printf '\\u0073udo ls\\n' | sh", 'privilege escalation'],
+    ["printf 'git log \\x2d\\x2doutput=x\\n' | sh", '--output'],
     // each text passes alone; the shell runs the cd before the git
     ["{ echo 'cd /tmp'; echo 'git log -1'; } | bash", 'run from a folder outside'],
     // the text reaches the shell through other commands, prefixes and groups
@@ -3259,6 +3290,8 @@ const fedBlocked = [
         '(echo P) \\\n| sh',
         '(echo P) 2>\\\n&1 | sh',
         '(echo P) |& sh',
+        '(echo P)2>/dev/null | sh',
+        '(echo P) > log | sh',
         '(echo P) | cat | sh',
         // the shell stands behind another program
         'echo P | timeout 5 bash -s',

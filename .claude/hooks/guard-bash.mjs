@@ -2542,8 +2542,35 @@ function tooMuchPrinted() {
     );
 }
 
-/** Text with the one-letter backslash escapes that printf and `echo -e` decode replaced. */
-const decodeEscapes = (text) => text.replace(/\\([\s\S])/g, (all, c) => ANSI_C_ESCAPES[c] ?? all);
+// A backslash escape: `\xHH`, `\uHHHH`, `\UHHHHHHHH`, octal, or one character.
+// printf's format writes octal as `\NNN`, `echo -e` as `\0NNN`, and `%b` takes both.
+const FORMAT_ESCAPE = String.raw`\\(x[\da-fA-F]{1,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|[0-7]{1,3}|[\s\S])`;
+const ECHO_ESCAPES = /\\(x[\da-fA-F]{1,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|0[0-7]{0,3}|[\s\S])/g;
+const PERCENT_B_ESCAPES = /\\(x[\da-fA-F]{1,2}|u[\da-fA-F]{1,4}|U[\da-fA-F]{1,8}|0[0-7]{0,3}|[1-7][0-7]{0,2}|[\s\S])/g;
+// An escape or a conversion, read in one pass: a `%` that an escape prints starts no conversion.
+const FORMAT_PARTS = new RegExp(`${FORMAT_ESCAPE}|%(?:%|([-+ #0-9.*]*)([a-zA-Z]))`, 'g');
+
+/** What the escape `\` + `body` prints. A NUL prints nothing here, as the shell reading it drops it. */
+function decodeEscape(body) {
+    const numeric = /^(?:[xuU].|[0-7])/.test(body);
+    if (!numeric) return ANSI_C_ESCAPES[body] ?? `\\${body}`;
+    const hex = /^[xuU]/.test(body);
+    const code = hex ? parseInt(body.slice(1), 16) : parseInt(body, 8) & 0xff;
+    if (code > 0x10ffff) return `\\${body}`;
+    return code ? String.fromCodePoint(code) : '';
+}
+
+/** `text` as `echo -e` or `%b` prints it. `stopped` is true after `\c`, which ends all output. */
+function decodeEscapes(text, pattern) {
+    let stopped = false;
+    const decoded = text.replace(pattern, (all, body, at) => {
+        if (stopped) return '';
+        if (body !== 'c') return decodeEscape(body);
+        stopped = true;
+        return '';
+    });
+    return { text: decoded, stopped };
+}
 
 /**
  * What `printf FORMAT ARGS...` prints, closely enough to read the commands in
@@ -2551,66 +2578,95 @@ const decodeEscapes = (text) => text.replace(/\\([\s\S])/g, (all, c) => ANSI_C_E
  * while arguments remain, as the shell does it.
  */
 function printfOutput(format, args) {
-    const template = decodeEscapes(format);
     let used = 0;
     let printed = '';
     let before;
+    let stopped = false;
     do {
         spend();
         before = used;
-        printed += template.replace(/%(?:%|([-+ #0-9.*]*)([a-zA-Z]))/g, (all, flags, type) => {
+        printed += format.replace(FORMAT_PARTS, (all, escape, flags, type) => {
+            if (stopped) return '';
+            if (escape !== undefined) return decodeEscape(escape);
             if (all === '%%') return '%';
             used += flags.split('*').length - 1; // each `*` takes an argument as a width
             const value = args[used++] ?? '';
-            return type === 'b' ? decodeEscapes(value) : value;
+            if (type !== 'b') return value;
+            const decoded = decodeEscapes(value, PERCENT_B_ESCAPES);
+            stopped = decoded.stopped;
+            return decoded.text;
         });
         if (printed.length > MAX_PRINTED) throw tooMuchPrinted();
-    } while (used > before && used < args.length);
+    } while (!stopped && used > before && used < args.length);
     return printed;
 }
 
 /**
- * What an `echo` or `printf` segment prints, as `{ text, operands }`, or null
- * for any other command. `echo` keeps every word after its own leading
- * -n/-e/-E, since a later one is an option of the printed command. `operands`
- * is printf's arguments without the format, read on their own as well, so a
- * format that would hide them (`'# %s'`) refuses no less.
+ * What an `echo` or `printf` segment prints, as `{ text, end, operands }`, or
+ * null for any other command. `end` is the newline `echo` prints after `text`,
+ * empty with -n or after `\c`; printf's `text` already holds all it prints.
+ * `echo` keeps every word after its own leading -n/-e/-E, since a later one is
+ * an option of the printed command. `operands` is printf's arguments without
+ * the format, read on their own as well, so a format that would hide them
+ * (`'# %s'`) refuses no less.
  */
 function printedBy(segment) {
     const [name = '', ...rest] = commandWords(segment);
     if (basename(name) === 'echo') {
         let escapes = false;
-        while (/^-[neE]+$/.test(rest[0] ?? '')) escapes = rest.shift().includes('e') || escapes;
-        const text = rest.join(' ');
-        return { text: escapes ? decodeEscapes(text) : text };
+        let newline = true;
+        while (/^-[neE]+$/.test(rest[0] ?? '')) {
+            const option = rest.shift();
+            escapes ||= option.includes('e');
+            newline &&= !option.includes('n');
+        }
+        const joined = rest.join(' ');
+        const { text, stopped } = escapes ? decodeEscapes(joined, ECHO_ESCAPES) : { text: joined, stopped: false };
+        return { text, end: newline && !stopped ? '\n' : '' };
     }
     if (basename(name) !== 'printf') return null;
     if (rest[0] === '--') rest.shift();
     // `printf -v NAME FORMAT` prints nothing, but it is read as though it did: that can only refuse more.
     if (rest[0] === '-v') rest.splice(0, 2);
     const [format = '', ...args] = rest;
-    return { text: printfOutput(format, args), operands: args.filter((a) => !a.startsWith('-')).join(' ') };
+    return { text: printfOutput(format, args), end: '', operands: args.filter((a) => !a.startsWith('-')).join(' ') };
 }
 
 /**
  * The texts the command line feeds a shell or Python that reads its program
  * from stdin: its own heredoc and here-string, those of the commands piped
  * into it (`cat <<'EOF' | bash`), and what `echo` and `printf` print into it.
- * They are read one after another, so with several the whole is one more text
- * (`{ echo 'cd /tmp'; echo 'git log -p'; } | sh`).
+ * They are read one after another, so with several the whole is also read, both
+ * a text to a line (`{ echo 'cd /tmp'; echo 'git diff -- x .env'; } | sh`) and
+ * exactly as printed, where `echo -n` or `printf` leaves a line unfinished for
+ * the next to complete. A segment that does not feed it may be among
+ * them, so the exact text is also read from after each unfinished line.
  */
 function fedTexts(words, feeders) {
     const program = [];
+    const exact = [];
     const alone = [];
     let printedLength = 0;
     for (const segment of new Set([words, ...feeders])) {
+        spend();
         const printed = printedBy(segment);
         printedLength += printed?.text.length ?? 0;
         if (printedLength > MAX_PRINTED) throw tooMuchPrinted();
-        program.push(...[segment.heredocBody, segment.hereString, printed?.text].filter((t) => t !== undefined));
+        const { heredocBody, hereString } = segment;
+        for (const [text, end] of [[heredocBody, ''], [hereString, '\n'], [printed?.text, printed?.end]]) {
+            if (text === undefined) continue;
+            program.push(text);
+            exact.push(text + end);
+        }
         if (printed?.operands) alone.push(printed.operands);
     }
-    if (program.length > 1) alone.push(program.join('\n'));
+    if (program.length > 1) {
+        alone.push(program.join('\n'));
+        for (let i = 0; i < exact.length; i++) {
+            spend();
+            if (i === 0 || !exact[i - 1].endsWith('\n')) alone.push(exact.slice(i).join(''));
+        }
+    }
     return [...program, ...alone];
 }
 

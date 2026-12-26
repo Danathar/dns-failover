@@ -306,7 +306,8 @@ How the hook finds the command to check:
 - **Text fed to a shell:** a shell with no script and no `-c` runs what it reads
   on stdin, so the text the command line itself puts there is checked as if it
   were typed: what `echo` or `printf` prints into it
-  (`printf 'git log --output=x\n' | sh`), printf's format string included, a
+  (`printf 'git log --output=x\n' | sh`), printf's format string and numeric
+  escapes included, with texts that have no line ending joined as printed, a
   here-string (`bash <<< '...'`) and a here-document (`bash <<'EOF'`, or
   `cat <<'EOF' | bash`). The printing command may stand in a group or behind a
   wrapper, and the shell behind another program (`setarch x86_64 sh`). Text fed
@@ -349,9 +350,8 @@ permits nothing: `AGENTS.md` and this policy still apply.
 - Deliberate disguise: a command name or path held in a variable or produced by
   a substitution, or a script written to disk and then run.
 - Text that reaches a shell another way than listed above: from a file or
-  another program's output, from `bash <(echo ...)`, piped into a group where
-  the shell is not the first command (`echo '...' | { true; bash; }`), or
-  printed with numeric escapes (`printf '\x67it ...'`).
+  another program's output, from `bash <(echo ...)`, or piped into a group where
+  the shell is not the first command (`echo '...' | { true; bash; }`).
 - Brace expansion that builds an option: `git log -p --outpu{t,t}=.env -1`.
 - `git branch -D topic` and the other ways to force-delete, move or rename over
   a local branch.
