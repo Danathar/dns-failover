@@ -150,25 +150,40 @@ jobs:
       # of files kept in other repositories. Their tests pin each copy's hash,
       # which catches a local edit but not a copy that has fallen behind its
       # original, so this compares each with its original's main.
+      # The corpus may also match any version committed there in the last 7
+      # days, because a change there reaches this copy as a sync pull request
+      # some time later (Danathar/atomic-image-builder#966).
       - name: Compare the shared guard files with their originals
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           rc=0
-          compare() { # args: file path, then the repository that holds the original
+          recent() { # args: file, repository, hash; true when that repository committed that version in the last 7 days
+            local since shas sha version
+            since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+            shas=$(gh api "repos/$2/commits?path=$1&since=$since&per_page=100" --jq '.[].sha') || return 1
+            for sha in $shas; do
+              version=$(gh api "repos/$2/contents/$1?ref=$sha" -H 'Accept: application/vnd.github.raw' | sha256sum | cut -d' ' -f1)
+              [ "$version" != "$3" ] || return 0
+            done
+            return 1
+          }
+          compare() { # args: file path, the repository that holds the original, then `recent` to accept its last 7 days
             local want got
             want=$(gh api "repos/$2/contents/$1" -H 'Accept: application/vnd.github.raw' | sha256sum | cut -d' ' -f1)
             got=$(sha256sum "$1" | cut -d' ' -f1)
-            if [ "$got" != "$want" ]; then
+            if [ "$got" = "$want" ]; then
+              echo "$1 matches $2 main ($got)."
+            elif [ "${3:-}" = recent ] && recent "$1" "$2" "$got"; then
+              echo "$1 matches a version $2 committed in the last 7 days ($got); main has $want."
+            else
               echo "::error::$1 is $got; $2 main has $want. Copy the file from there and update its pinned hash."
               rc=1
-            else
-              echo "$1 matches $2 main ($got)."
             fi
           }
           compare .claude/hooks/shell-reader.mjs Danathar/akmods
-          compare tests/fixtures/gate-refusal-corpus.json Danathar/atomic-image-builder
+          compare tests/fixtures/gate-refusal-corpus.json Danathar/atomic-image-builder recent
           exit "$rc"
 
   report:

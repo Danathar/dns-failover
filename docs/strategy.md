@@ -139,12 +139,12 @@ must refuse.
 What the reading says: the product risks above are unchanged and still in the
 right order, and the failover code is covered and quiet. The change flow is
 not following that order. About 70% of the last 30 days' commits maintained
-the command filter, about 7% touched the failover, and the nightly run goes
-red each time the canonical refusal list moves ahead of this copy. That is a
-cost of keeping this copy in step with the canonical list, which the
-`Shared guard files` job in
+the command filter, about 7% touched the failover, and the nightly run went
+red each time the canonical refusal list moved ahead of this copy. Since
+2026-12-25 the `Shared guard files` job in
 [`nightly-compliance.yml`](../.github/workflows/nightly-compliance.yml)
-enforces, not a defect; a later reading shows whether it keeps growing.
+fails only when this copy matches no version of that list from the last 7 days
+(Danathar/atomic-image-builder#966).
 
 ## Keeping this page honest
 
