@@ -312,7 +312,9 @@ How the hook finds the command to check:
   wrapper, and the shell behind another program (`setarch x86_64 sh`). Text fed
   to Python the same ways is searched for the host rule's scripts and the
   Tailscale API. Harmless text passes, and so does text for a shell that has a
-  script of its own. More than 65536 printed characters are refused unread.
+  script of its own. The exception is a `{ ...; }` group piped into a shell: it
+  is refused whatever it prints, because a brace could build the name of a
+  protected script. More than 65536 printed characters are refused unread.
 - **Shell expansion:** a command substitution, `$( )` or backticks, is checked
   as a command, also inside double quotes. `$'...'` strings are decoded as bash
   decodes them, and one the hook could misread (holding `\'`, for example) is

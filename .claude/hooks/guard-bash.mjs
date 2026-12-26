@@ -3165,14 +3165,17 @@ function checkSegment(words, state) {
             // `bash <<< "$(cat install.sh)"`: the here-string expands to the installer.
             const reads =
                 (hereString !== undefined && extractSubstitutions(hereString).some(readsProtected)) ||
-                (stdinFrom !== undefined && isProtected(stdinFrom)) ||
-                feeders.some(segmentReadsProtected);
+                (stdinFrom !== undefined && isProtected(stdinFrom));
             if (reads) return blockProtected(`\`${cmd}\` reading a protected script on stdin`);
-            // Text the line feeds the shell is a script it runs.
+            // Text the line feeds the shell is a script it runs. It is judged
+            // before the feeders' own words: isProtected() counts any word with a
+            // brace, so it refuses every `{ ...; } | sh`, and a refusal of the
+            // text itself names the real reason.
             for (const text of fedTexts(words, feeders)) {
                 const r = checkCommand(text, child());
                 if (r) return r;
             }
+            if (feeders.some(segmentReadsProtected)) return blockProtected(`\`${cmd}\` reading a protected script on stdin`);
         }
         return null;
     }

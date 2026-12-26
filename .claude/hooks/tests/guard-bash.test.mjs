@@ -3172,14 +3172,14 @@ const fedAllowed = [
     "printf '%s\\n' 'git status' 'git log -1' | sh",
     "printf '100%%\\n' | sh",
     'command echo git log -1 | sh',
-    '{ echo git status; echo git log -1; } | sh',
+    '(echo git status; echo git log -1) | sh',
     '(echo git log -1) | sh',
     "bash <<< 'git log -1'",
     "bash <<'EOF'\nset -e\ngit status\ngit log -1 --oneline\nEOF",
     'echo "it\'s fine" | bash',
     "printf 'print(1)\\n' | python3",
     // the directory change stays inside the checkout, as when typed
-    "{ echo 'cd tests'; echo 'git log -1'; } | sh",
+    "(echo 'cd tests'; echo 'git log -1') | sh",
     // no shell reads the text
     `echo ${FORCED}`,
     `echo '${FORCED}' | tee /tmp/notes.txt`,
@@ -3284,6 +3284,9 @@ const fedBlocked = [
     // a protected script reaches the shell or Python the same ways
     ['(cat install.sh) | bash', 'stdin'],
     ['{ cat install.sh; } | bash', 'stdin'],
+    // a brace could build a protected name, so a `{ }` group piped into a shell is refused whatever it prints
+    ['{ echo git status; echo git log -1; } | sh', 'stdin'],
+    ["{ echo 'cd tests'; echo 'git log -1'; } | sh", 'stdin'],
     ['bash /dev/stdin < install.sh', 'stdin'],
     ['setarch x86_64 bash < install.sh', 'stdin'],
     ['(cat monitor.py) | python3', 'stdin'],
