@@ -303,6 +303,19 @@ How the hook finds the command to check:
   hides nothing after it.
 - **Here-string:** `<<<` is no here-document: its word is read like any other,
   so a command substitution in it is checked.
+- **Text fed to a shell:** a shell with no script and no `-c` runs what it reads
+  on stdin, so the text the command line itself puts there is checked as if it
+  were typed: what `echo` or `printf` prints into it
+  (`printf 'git log --output=x\n' | sh`), printf's format string and numeric
+  escapes included, with texts that have no line ending joined as printed, a
+  here-string (`bash <<< '...'`) and a here-document (`bash <<'EOF'`, or
+  `cat <<'EOF' | bash`). The printing command may stand in a group or behind a
+  wrapper, and the shell behind another program (`setarch x86_64 sh`). Text fed
+  to Python the same ways is searched for the host rule's scripts and the
+  Tailscale API. Harmless text passes, and so does text for a shell that has a
+  script of its own. The exception is a `{ ...; }` group piped into a shell: it
+  is refused whatever it prints, because a brace could build the name of a
+  protected script. More than 65536 printed characters are refused unread.
 - **Shell expansion:** a command substitution, `$( )` or backticks, is checked
   as a command, also inside double quotes. `$'...'` strings are decoded as bash
   decodes them, and one the hook could misread (holding `\'`, for example) is
@@ -336,6 +349,9 @@ permits nothing: `AGENTS.md` and this policy still apply.
 
 - Deliberate disguise: a command name or path held in a variable or produced by
   a substitution, or a script written to disk and then run.
+- Text that reaches a shell another way than listed above: from a file or
+  another program's output, from `bash <(echo ...)`, or piped into a group where
+  the shell is not the first command (`echo '...' | { true; bash; }`).
 - Brace expansion that builds an option: `git log -p --outpu{t,t}=.env -1`.
 - `git branch -D topic` and the other ways to force-delete, move or rename over
   a local branch.
