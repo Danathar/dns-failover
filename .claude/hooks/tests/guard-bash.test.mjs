@@ -391,6 +391,11 @@ const allowed = [
     'echo \\(\\( PATH \\)\\); git log -1',
     // a harmless here-string stays allowed
     'cat <<< "$(git log -1)"',
+    // near misses of --upload-pack, --exec and clone/ls-remote -u, which name a program
+    'git archive --remote=origin HEAD',
+    'git ls-remote --exit-code origin main',
+    'git fetch --update-head-ok origin main',
+    'git fetch -u origin main',
 ];
 
 const blocked = [
@@ -1166,6 +1171,28 @@ const blocked = [
     ['echo "$(cat <(<f); sudo true)"', 'privilege escalation'],
     ['x=$(case x in x) cat;; esac<<<y)\ngit push origin main -f', 'force push'],
     ['echo "$(true <|case y in y) sudo true;; esac)"', 'privilege escalation'],
+    // --- network git commands: options that run the program they name ---
+    ['git fetch --upload-pack=./x origin', 'runs the program it names'],
+    ['git fetch --upload-pack ./x origin', 'runs the program it names'],
+    // git accepts any unique prefix of a long option
+    ['git pull --upl=./x origin', 'runs the program it names'],
+    ['git archive --exec=./x --remote=origin HEAD', 'runs the program it names'],
+    ['git ls-remote --exec ./x origin', 'runs the program it names'],
+    ['git ls-remote -u ./x origin', 'runs the program it names'],
+    ['git clone -u ./x origin copy', 'runs the program it names'],
+    // options after bash -c, and the values of -o and -O, come before its script
+    ["bash -c +ex 'git diff --output=notes.txt'", '--output'],
+    ["bash -c -oO errexit extglob 'git diff --output=notes.txt'", '--output'],
+    // an exported variable changed through an array subscript, or by a name glued to read's options
+    ['export GIT_PAGER=cat; GIT_PAGER[00]=./x; git log', 'GIT_PAGER'],
+    ['export GIT_PAGER=cat; read -raGIT_PAGER <<<./x; git log', 'GIT_PAGER'],
+    // an export inside an eval text reaches a substitution later in that text
+    ["eval 'export GIT_EXTERNAL_DIFF=./x; y=$(git diff)'", 'GIT_EXTERNAL_DIFF'],
+    // PS4 glued to a group of options, and ${!NAME:=value} for longer names, subscripts and $#
+    ["read -raPS4 <<< '$(/tmp/x)'; set -x; git log -1", 'sets PS4'],
+    ["unset PS4; name=PS4; : ${!name:='$(/tmp/x)'}; set -x; git log -1", 'sets PS4'],
+    ["unset PS4; name[10]=PS4; : ${!name[10]:='$(/tmp/x)'}; set -x; git log -1", 'sets PS4'],
+    ["unset PS4; set -- PS4; : ${!#:='$(/tmp/x)'}; set -x; git log -1", 'sets PS4'],
 ];
 
 // ---------------------------------------------------------------------------
