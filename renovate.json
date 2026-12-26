@@ -42,6 +42,16 @@
       "matchStrings": ["@stryker-mutator/core@(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
       "depNameTemplate": "@stryker-mutator/core",
       "datasourceTemplate": "npm"
+    },
+    {
+      "description": "ShellCheck is downloaded in workflow steps and checked against a SHA-256. The github-release-attachments datasource moves the checksum together with the version, so the version keeps its leading v (it is the release tag).",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.yml$/"],
+      "matchStrings": [
+        "SHELLCHECK_VERSION: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\s+SHELLCHECK_SHA256: (?<currentDigest>[0-9a-f]{64})"
+      ],
+      "depNameTemplate": "koalaman/shellcheck",
+      "datasourceTemplate": "github-release-attachments"
     }
   ]
 }

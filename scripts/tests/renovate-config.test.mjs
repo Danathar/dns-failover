@@ -222,3 +222,33 @@ test('a custom manager finds the Stryker pin in the workflows', () => {
         ['.github/workflows/agent-tooling.yml'],
     ]);
 });
+
+test('a custom manager finds every ShellCheck pin and its checksum', () => {
+    const manager = (config.customManagers ?? []).find(
+        (m) => m.depNameTemplate === 'koalaman/shellcheck',
+    );
+    assert.ok(manager, 'a customManager must track koalaman/shellcheck');
+    assert.equal(manager.customType, 'regex');
+    // This datasource moves the download checksum together with the version; a
+    // version-only update would fail `sha256sum -c`.
+    assert.equal(manager.datasourceTemplate, 'github-release-attachments');
+    const filePatterns = manager.managerFilePatterns.map(
+        (p) => new RegExp(p.slice(1, -1)),
+    );
+    let pins = 0;
+    for (const file of workflows) {
+        const text = fs.readFileSync(path.join(repoRoot, file), 'utf8');
+        const declared = [...text.matchAll(/SHELLCHECK_VERSION:/g)].length;
+        const found = manager.matchStrings.flatMap((s) => [
+            ...text.matchAll(new RegExp(s, 'g')),
+        ]);
+        assert.equal(found.length, declared, `${file} has an untracked pin`);
+        for (const m of found) {
+            assert.ok(filePatterns.some((p) => p.test(file)), file);
+            assert.match(m.groups.currentValue, /^v\d+\.\d+\.\d+$/);
+            assert.match(m.groups.currentDigest, /^[0-9a-f]{64}$/);
+        }
+        pins += found.length;
+    }
+    assert.ok(pins > 0, 'no ShellCheck pin found in any workflow');
+});
