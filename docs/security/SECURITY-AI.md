@@ -202,8 +202,9 @@ Git commands that could run a program, or read or write a file:
   approved command. A variable written in front of `eval`, a child shell,
   `flock -c`, `find -exec` or `watch` counts for what it runs. So does one
   written in front of a call to a shell function defined on the same line, or
-  exported before that call. A `$(...)` is also checked with what the rest of
-  its line exports, and a risky value stays counted after a later harmless one.
+  exported before that call. A `$(...)` and a `trap` action are also checked
+  with what the rest of their line exports, and a risky value stays counted
+  after a later harmless one.
   `RUFF_OUTPUT_FILE` on ruff writes the report over the file
   it names, as `--output-file` does.
 - **Trace prompt that runs code:** `PS4` set to anything but plain text, on any

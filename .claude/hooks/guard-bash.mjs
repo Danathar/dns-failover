@@ -3244,11 +3244,14 @@ function checkSegment(words, state) {
     }
     // A trap action runs in this shell, before every simple command for DEBUG:
     // `trap 'exec <.env' DEBUG; git log --stdin` opens the file for that git.
-    // The action is read as a command line of its own.
+    // The action is read as a command line of its own. It runs later, with what the
+    // rest of the line exports, so checkCommand() reads the line again with that,
+    // as it does for a function call (#340).
     if (cmd === 'trap') {
         const action = trapAction(args);
         if (action !== undefined) {
             state.functionCalls.trapSet = true;
+            state.functionCalls.seen = true;
             const r = checkCommand(action, nested());
             if (r) return r;
         }
@@ -4308,6 +4311,7 @@ export function checkCommand(command, state = {}) {
     // A function body is written before the call, so it was read above without the
     // variables set in front of the call or exported after the definition
     // (`f() { git diff; }; GIT_EXTERNAL_DIFF=x f`). Read the line again with them.
+    // A trap action is written before it runs too (`trap 'git diff' EXIT; export GIT_EXTERNAL_DIFF=x`).
     // The same when this text made the GH_REPO repository unknown (forgetGhRepo());
     // if it was unknown before, the first reading knew, so nesting does not repeat the work.
     const ghRepoForgotten = state.functionCalls.ghRepoUnknown && !ghRepoWasUnknown;
