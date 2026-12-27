@@ -3686,6 +3686,46 @@ test('a variable that reaches a function call is checked against the function bo
     }
 });
 
+// A trap action runs after the line that sets it, with what the whole line exports (#340).
+const trapEnvBlocked = [
+    ["trap 'git diff HEAD' EXIT; export GIT_EXTERNAL_DIFF=./x", 'GIT_EXTERNAL_DIFF'],
+    ["trap 'python3 -m pytest' EXIT; export LD_PRELOAD=./x.so", 'LD_PRELOAD'],
+    ["trap -- 'git diff HEAD' EXIT; declare -x GIT_EXTERNAL_DIFF=./x", 'GIT_EXTERNAL_DIFF'],
+    ["trap 'git diff HEAD' EXIT; set -a; GIT_EXTERNAL_DIFF=./x", 'GIT_EXTERNAL_DIFF'],
+    ["trap 'git diff HEAD' EXIT; eval 'export GIT_EXTERNAL_DIFF=./x'", 'GIT_EXTERNAL_DIFF'],
+    ["trap 'echo \"$(git diff HEAD)\"' EXIT; export GIT_EXTERNAL_DIFF=./x", 'GIT_EXTERNAL_DIFF'],
+    ["eval \"trap 'git diff HEAD' EXIT\"; export GIT_EXTERNAL_DIFF=./x", 'GIT_EXTERNAL_DIFF'],
+    ["bash -c \"trap 'git diff HEAD' EXIT; export GIT_EXTERNAL_DIFF=./x\"", 'GIT_EXTERNAL_DIFF'],
+    // the order that was refused before
+    ["export GIT_EXTERNAL_DIFF=./x; trap 'git diff HEAD' EXIT", 'GIT_EXTERNAL_DIFF'],
+];
+
+test('a variable exported after a trap is set is checked against the trap action', () => {
+    for (const [command, name] of trapEnvBlocked) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command} was allowed`);
+        assert.ok(r.stderr.includes(name), `${command}: the refusal does not name ${name}`);
+    }
+});
+
+test('a trap with no risky variable reaching its action is still allowed', () => {
+    for (const command of [
+        "trap 'git diff HEAD' EXIT",
+        "trap 'git diff HEAD' EXIT; export GIT_PAGER=cat",
+        "trap 'git diff HEAD' EXIT; export OTHER=./x",
+        // not exported, so git does not see it
+        "trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=./x",
+        // the action runs nothing the variable changes
+        "trap 'echo done' EXIT; export GIT_EXTERNAL_DIFF=./x",
+        "trap - EXIT; export GIT_PAGER=cat; git log -1",
+        // no action is set, so nothing runs after the export
+        'trap -p; git log -1; export GIT_PAGER=./x',
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+});
+
 test('a function call with no risky variable is still allowed', () => {
     for (const command of [
         'f() { git log -1; }; f',
