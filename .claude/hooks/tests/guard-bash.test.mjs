@@ -3205,6 +3205,14 @@ const fedAllowed = [
     `echo '${FORCED}' | bash -o pipefail check.sh`,
     `echo '${FORCED}' | bash --rcfile rc check.sh`,
     `echo '${FORCED}' | bash check.sh /dev/stdin`,
+    // a script whose name holds `-tests` is not the option -s
+    `echo '${FORCED}' | bash ./run-tests`,
+    'bash < check.sh',
+    // a word that ends a group is an operand here, so the first echo feeds no shell
+    `echo '${FORCED}'; echo fi | sh`,
+    // `\c` ends the output, so the line ending after it is never printed
+    "echo -e 'git log -1\\c\\nsudo ls' | sh",
+    "printf '%b\\nsudo ls' 'git log -1\\c' | sh",
     `bash -c cat <<'EOF'\n${FORCED}\nEOF`,
 ];
 const fedBlocked = [
@@ -3232,6 +3240,7 @@ const fedBlocked = [
     [`printf '%%\\n${FORCED}\\n' | sh`, 'force push'],
     [`printf '# %s\\n' '${FORCED}' | sh`, 'force push'],
     [`printf -v line '${FORCED}' | sh`, 'force push'],
+    ["printf -v line 'git push %s origin main' --force | sh", 'force push'],
     // only leading words made of -n, -e and -E alone are echo's options
     [`echo -ne 'git status\\n${FORCED}' | sh`, 'force push'],
     [`echo '-n;${FORCED}' | sh`, 'force push'],
@@ -3253,6 +3262,14 @@ const fedBlocked = [
     ["printf '%b' '\\0163udo ls' | sh", 'privilege escalation'],
     ["printf '\\163udo ls\\n' | sh", 'privilege escalation'],
     ["printf '\\u0073udo ls\\n' | sh", 'privilege escalation'],
+    ["echo -e '\\u0073udo ls' | sh", 'privilege escalation'],
+    ["echo -e '\\U00000073udo ls' | sh", 'privilege escalation'],
+    ["printf '%b' '\\u0073udo ls' | sh", 'privilege escalation'],
+    ["printf '%b' '\\U00000073udo ls' | sh", 'privilege escalation'],
+    ["printf '%b' '\\163udo ls' | sh", 'privilege escalation'],
+    // an escape echo does not know is printed as written, and the shell drops a NUL
+    ["echo -e '\\sudo ls' | sh", 'privilege escalation'],
+    ["printf 'su\\0do ls\\n' | sh", 'privilege escalation'],
     ["printf 'git log \\x2d\\x2doutput=x\\n' | sh", '--output'],
     // each text passes alone; the shell runs the cd before the git
     ["{ echo 'cd /tmp'; echo 'git log -1'; } | bash", 'run from a folder outside'],
@@ -3268,6 +3285,8 @@ const fedBlocked = [
         'command -- echo P | sh',
         'command -p echo P -v | sh',
         'command -- echo P -v | sh',
+        'command -pp echo P -v | sh',
+        'command -p -- echo P -v | sh',
         'builtin echo P | sh',
         'FOO=1 echo P | sh',
         'time -p echo P | sh',
@@ -3307,6 +3326,7 @@ const fedBlocked = [
         'echo P | bash -',
         'echo P | bash -s one two',
         'echo P | bash -es one',
+        'echo P | bash -sx one',
         'echo P | bash -euo pipefail',
         'echo P | bash +O extglob',
         'echo P | bash --rcfile rc',
@@ -3328,7 +3348,10 @@ const fedBlocked = [
     ["(echo 'import monitor') | python3", 'stdin'],
     // repeated redirects after a `)` must not stall the pipe test
     [`echo ')${'>11'.repeat(40)}'; ${FORCED}`, 'force push'],
-    // too much printed text is refused before the hook runs out of memory
+    // the host shell starts in a folder the hook cannot place
+    ["echo 'git log -1' | distrobox-host-exec sh", 'run from a folder outside'],
+    // too much printed text is refused before the hook runs out of memory, and the refusal says what to do instead
+    [`printf '${'x'.repeat(1000)}%s' ${'b '.repeat(70)}| sh`, 'Put the text in a script file'],
     [`printf '${'x'.repeat(1000)}%s' ${'a '.repeat(70)}| sh`, 'too much to check'],
     [`{ ${`printf '${'x'.repeat(1000)}%s' ${'a '.repeat(40)}; `.repeat(2)}} | sh`, 'too much to check'],
 ];
