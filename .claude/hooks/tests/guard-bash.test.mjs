@@ -3749,6 +3749,61 @@ test('a trap with no risky variable reaching its action is still allowed', () =>
     }
 });
 
+// A loop runs its commands again after its last one, with what that pass exported.
+const G = 'git diff HEAD; export GIT_EXTERNAL_DIFF=./x';
+const nextPassBlocked = [
+    `for i in 1 2; do ${G}; done`,
+    `for ((i=0;i<2;i++)); do ${G}; done`,
+    `while true; do ${G}; done`,
+    `until false; do ${G}; done`,
+    `select x in a b; do ${G}; done`,
+    `for i in 1 2; { ${G}; }`,
+    `if true; then for i in 1 2; do ${G}; done; fi`,
+    `time for i in 1 2; do ${G}; done`,
+    `bash -c 'for i in 1 2; do ${G}; done'`,
+    `eval 'while true; do ${G}; done'`,
+    "for i in 1 2; do git diff HEAD; eval 'export GIT_EXTERNAL_DIFF=./x'; done",
+];
+
+// An EXIT trap runs with the variables written in front of the `exit` that fires it.
+const exitEnvBlocked = [
+    "trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=./x exit",
+    "trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=./x builtin exit 0",
+    "trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=./x command exit",
+    "trap 'git diff HEAD' EXIT; eval 'GIT_EXTERNAL_DIFF=./x exit'",
+    "f() { git diff HEAD; }; trap f EXIT; GIT_EXTERNAL_DIFF=./x exit",
+    "f() { exit; }; trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=./x f",
+    "f() { GIT_EXTERNAL_DIFF=./x exit; }; trap 'git diff HEAD' EXIT; f",
+];
+
+test('a variable that reaches a later loop pass or an EXIT trap is refused', () => {
+    for (const command of [...nextPassBlocked, ...exitEnvBlocked]) {
+        const r = run(command);
+        assert.equal(r.status, 2, `${command} was allowed`);
+        assert.ok(r.stderr.includes('GIT_EXTERNAL_DIFF'), `${command}: the refusal does not name GIT_EXTERNAL_DIFF`);
+    }
+});
+
+test('a loop or an exit with no risky variable reaching git is still allowed', () => {
+    for (const command of [
+        'for i in 1 2; do git diff HEAD; export OTHER=./x; done',
+        'for i in 1 2; do git diff HEAD; export GIT_PAGER=cat; done',
+        'while git diff --quiet HEAD; do sleep 1; done',
+        // the loop words are plain arguments here, so nothing runs again
+        'git log -1 -- for; echo while; export GIT_EXTERNAL_DIFF=./x',
+        "trap 'git diff HEAD' EXIT; exit",
+        "trap 'git diff HEAD' EXIT; OTHER=./x exit",
+        // bash does not hand these to the trap action
+        "trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=./x true",
+        // no trap is set, so nothing runs at exit
+        'git diff HEAD; GIT_EXTERNAL_DIFF=./x exit',
+        "f() { echo hi; }; trap 'git log -1' EXIT; OTHER=./x f",
+    ]) {
+        const r = run(command);
+        assert.equal(r.status, 0, `${command}: ${r.stderr}`);
+    }
+});
+
 test('a function call with no risky variable is still allowed', () => {
     for (const command of [
         'f() { git log -1; }; f',
