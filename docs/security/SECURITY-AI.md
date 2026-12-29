@@ -234,8 +234,9 @@ Git commands that could run a program, or read or write a file:
   harmless switches, and a pager or editor set to a no-op such as `cat` pass.
   A nameref (`declare -n`, `typeset -n` or `local -n`) to one of these, or to a
   `PYTHON*`, `PYTEST_*`, `COVERAGE_*`, `LD_*` or `BASH_ENV` variable that is
-  refused when set, is refused on any command line, since setting the reference
-  sets the variable.
+  refused when set, or to `RUFF_OUTPUT_FILE`, is refused on any command line,
+  since setting the reference sets the variable. So is a nameref target written
+  with `+=`, and `for` or `select` over a name the line makes a nameref.
 - **Configuration removal:** `.claude/settings.json` passes that setting through
   `GIT_CONFIG_*` variables. Refused: `unset` or `env -u` (or `env --unset`)
   naming one of them, or naming a word the shell would rewrite first; git after
