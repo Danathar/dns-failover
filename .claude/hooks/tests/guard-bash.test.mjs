@@ -3774,6 +3774,9 @@ const exitEnvBlocked = [
     "f() { git diff HEAD; }; trap f EXIT; GIT_EXTERNAL_DIFF=./x exit",
     "f() { exit; }; trap 'git diff HEAD' EXIT; GIT_EXTERNAL_DIFF=./x f",
     "f() { GIT_EXTERNAL_DIFF=./x exit; }; trap 'git diff HEAD' EXIT; f",
+    // both bodies are written before the trap is known
+    "f() { exit; }; g() { GIT_EXTERNAL_DIFF=./x f; }; trap 'git diff HEAD' EXIT; g",
+    "g() { GIT_EXTERNAL_DIFF=./x f; }; f() { exit; }; trap 'git diff HEAD' EXIT; g",
 ];
 
 test('a variable that reaches a later loop pass or an EXIT trap is refused', () => {

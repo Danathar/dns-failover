@@ -4276,6 +4276,7 @@ export function checkCommand(command, state = {}) {
     // One object shared down the chain of child states, as gitFunctions is.
     state.functionCalls ??= {};
     const ghRepoWasUnknown = state.functionCalls.ghRepoUnknown;
+    const trapWasSet = state.functionCalls.trapSet;
     // Every function defined on the line, shared the same way: gitFunctions leaves
     // out those of a line that runs only gh.
     state.functions ??= new Set();
@@ -4326,7 +4327,10 @@ export function checkCommand(command, state = {}) {
     // The same when this text made the GH_REPO repository unknown (forgetGhRepo());
     // if it was unknown before, the first reading knew, so nesting does not repeat the work.
     const ghRepoForgotten = state.functionCalls.ghRepoUnknown && !ghRepoWasUnknown;
-    if (ghRepoForgotten || (state.functionCalls.seen && Object.keys(state.exportedEnv ?? {}).length)) {
+    // A function written above the trap was read before the trap was known, so a call
+    // in its body with a variable in front recorded nothing: read the line again.
+    const trapNewlySet = state.functionCalls.trapSet && !trapWasSet && state.functions.size > 0;
+    if (ghRepoForgotten || trapNewlySet || (state.functionCalls.seen && Object.keys(state.exportedEnv ?? {}).length)) {
         const again = Object.assign(Object.create(state), { cwd: startCwd });
         for (const words of segments) {
             state.line = command;
