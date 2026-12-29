@@ -115,6 +115,11 @@
 //     LD_LIBRARY_PATH) or BASH_ENV set inline or exported, which run another
 //     file inside the approved one; ruff with RUFF_OUTPUT_FILE, which writes
 //     its report over the file it names.
+//   - a nameref (`declare -n`, `typeset -n`, `local -n`) to a variable that is
+//     refused when set, such as GIT_EXTERNAL_DIFF, PYTHONPATH or LD_PRELOAD,
+//     on any command line: setting the reference sets that variable (#345).
+//     So is a nameref target written with `+=`, and `for` or `select` over a
+//     name the line makes a nameref, which points it at each listed word.
 //   - PS4 set to anything but plain text, on any command line: under `set -x`
 //     (or SHELLOPTS=xtrace) bash expands it before each command it traces, so
 //     `PS4='$(./x)'; set -x; git log` runs ./x (#332). A value holding `$`, a
@@ -651,6 +656,27 @@ function blockConfigReach(what) {
         `Blocked: \`${what}\` changes where git reads its global config (HOME, XDG_CONFIG_HOME) or which ` +
             'program runs as git (PATH), so a folder a branch committed can make git run a program. ' +
             'Run commands with the HOME and PATH you already have.'
+    );
+}
+
+function blockRiskyNameref(what) {
+    return block(
+        `Blocked: \`${what}\` makes a nameref to a variable that can make a program run another file or write one, ` +
+            'so setting the reference sets that variable. Use the variable\'s own name, or point the nameref elsewhere.'
+    );
+}
+
+function blockAppendedNameref(what) {
+    return block(
+        `Blocked: \`${what}\` appends to a nameref's target, so this hook cannot tell which variable it names. ` +
+            'Write the whole target with `=`.'
+    );
+}
+
+function blockNamerefLoop(what) {
+    return block(
+        `Blocked: \`${what}\` loops over a nameref, which points it at each listed word in turn, so setting it sets ` +
+            'that variable. Use another loop variable.'
     );
 }
 
@@ -2963,9 +2989,21 @@ function checkSegment(words, state) {
     if ((cmd === 'declare' || cmd === 'typeset' || cmd === 'local') && args.some((a) => /^-[a-zA-Z]*n/.test(a))) {
         const ref = args.find((a) => !a.startsWith('-') && (!a.includes('=') || removesSettingsEnv(a.slice(a.indexOf('=') + 1))));
         if (ref !== undefined) return blockSettingsEnvRemoval(`${cmd} -n ${ref}`);
+        // `declare -n V=G; declare -n V+=IT_DIR` appends to the target V already
+        // holds, so the word does not show what V ends up pointing at (#345).
+        const appended = args.find((a) => !a.startsWith('-') && /^[^=]*\+=/.test(a));
+        if (appended !== undefined) return blockAppendedNameref(`${cmd} -n ${appended}`);
         // `declare -n r=HOME; r=/tmp` assigns HOME through the reference.
         const reach = args.find((a) => !a.startsWith('-') && a.includes('=') && CONFIG_REACH_ENV.test(a.slice(a.indexOf('=') + 1)));
         if (reach !== undefined) return blockConfigReach(`${cmd} -n ${reach}`);
+        // `declare -n V=GIT_EXTERNAL_DIFF; export V=./x` sets the risky variable
+        // through the reference, under a name no later check sees (#345). Every
+        // operand has an `=` here: one without it was refused as `ref` above.
+        const risky = args.find((a) => {
+            const target = a.slice(a.indexOf('=') + 1);
+            return !a.startsWith('-') && (riskyVariable({ [target]: null }) !== undefined || RUFF_WRITE_ENV.test(target));
+        });
+        if (risky !== undefined) return blockRiskyNameref(`${cmd} -n ${risky}`);
     }
     // `declare +x NAME` un-exports NAME, as `export -n NAME` does; both are
     // recorded so the GIT_CONFIG_* rule in checkGit() refuses a later git.
@@ -3073,6 +3111,9 @@ function checkSegment(words, state) {
         return blockConfigReach(`${cmd} ${args[0]}`);
     }
     if ((cmd === 'for' || cmd === 'select') && integers.has(args[0])) return blockIntegerValue(`${cmd} ${args[0]}`);
+    // A loop variable that is a nameref is pointed at each listed word in turn,
+    // so `for V in GIT_DIR` retargets it without a declare (#345).
+    if ((cmd === 'for' || cmd === 'select') && state.namerefs.has(args[0])) return blockNamerefLoop(`${cmd} ${args[0]}`);
     if (cmd === 'let') {
         const expr = args.find((a) => a.includes('GIT_CONFIG') || a.includes('$'));
         if (expr !== undefined) return blockSettingsEnvOverwrite(`let ${expr}`);
@@ -4149,6 +4190,21 @@ function integerNames(segments) {
     return names;
 }
 
+// The names this line makes namerefs, collected from the whole line first, as
+// integerNames() does, so the order the line runs in does not matter. A for or
+// select over one is refused in checkSegment() (#345).
+function namerefNames(segments) {
+    const names = [];
+    for (const words of segments) {
+        const at = words.findIndex((x) => NAMEREF_SETTERS.has(x));
+        if (at === -1) continue;
+        const args = words.slice(at + 1);
+        if (!args.some((a) => NAMEREF_OPTION.test(a))) continue;
+        for (const a of args) if (!a.startsWith('-')) names.push(a.split('=')[0].replace(/\+$/, ''));
+    }
+    return names;
+}
+
 function blockIntegerValue(what) {
     return block(
         `Blocked: \`${what}\` gives an integer variable (\`declare -i\`) a value this hook cannot read, and bash ` +
@@ -4291,6 +4347,10 @@ export function checkCommand(command, state = {}) {
     const integers = integerNames(segments);
     state.integers = new Set(state.integers);
     for (const name of integers) state.integers.add(name);
+    // One set shared with the child states, so a nameref an eval string makes
+    // still counts for a loop after the eval.
+    state.namerefs ??= new Set();
+    for (const name of namerefNames(segments)) state.namerefs.add(name);
     for (const expr of arithmeticExpressions(command)) {
         const r = checkArithmetic(expr, `((${expr}`);
         if (r) return r;

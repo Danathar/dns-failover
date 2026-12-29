@@ -83,6 +83,12 @@ const allowed = [
     // a nameref to a name other than GIT_CONFIG_* is fine
     'declare -n r=FOO; git log -1',
     'local -n ref=arr',
+    // a nameref to a harmless GIT_* or PYTHON* name sets nothing risky (#345)
+    'declare -n r=GIT_AUTHOR_NAME; git log -1',
+    'declare -n r=FOO; for f in a b; do echo "$f"; done',
+    'typeset -n r=PYTHONUNBUFFERED; git log -1',
+    // after an operand, bash rejects a `-` word as a name: it is not a nameref target
+    'declare -n r=FOO -g=GIT_DIR; git log -1',
     'declare -n',
     // setpriv clears the environment only with --reset-env before its command
     'setpriv --no-new-privs git status',
@@ -851,6 +857,26 @@ const blocked = [
     ['declare -nx r=GIT_CONFIG_KEY_0; unset r; git show', 'declare -n r=GIT_CONFIG_KEY_0'],
     ['declare -n q=$v; unset q; git show', 'can remove the GIT_CONFIG_'],
     ['r=GIT_CONFIG_COUNT; declare -n r; unset r; git show', 'declare -n r'],
+    // a nameref to a risky variable sets it under another name (#345)
+    ['declare -n V=GIT_EXTERNAL_DIFF; export V=./x; git diff HEAD', 'declare -n V=GIT_EXTERNAL_DIFF'],
+    ['typeset -n V=GIT_DIR; V=x; git log -1', 'typeset -n V=GIT_DIR'],
+    ['f() { local -n V=GIT_PAGER; V=./x; git log -1; }; f', 'local -n V=GIT_PAGER'],
+    ['declare -gnx V=NODE_OPTIONS', 'declare -n V=NODE_OPTIONS'],
+    ['declare -n V=PYTHONPATH; export V=x; python3 -m pytest', 'declare -n V=PYTHONPATH'],
+    ['declare -n A=FOO V=LD_PRELOAD', 'declare -n V=LD_PRELOAD'],
+    ['declare -n V=RUFF_OUTPUT_FILE; export V=x; ruff check .', 'declare -n V=RUFF_OUTPUT_FILE'],
+    // a target built by appending is not in the word
+    ['declare -n V=G; declare -n V+=IT_EXTERNAL_DIFF; export V=./x; git diff HEAD', 'declare -n V+=IT_EXTERNAL_DIFF'],
+    ['V=G; declare -n V+=IT_EXTERNAL_DIFF; export V=./x; git diff HEAD', 'declare -n V+=IT_EXTERNAL_DIFF'],
+    ['declare -n V=G; declare -n V+=IT_CONFIG_COUNT; V=0', "appends to a nameref's target"],
+    // a loop points a nameref at each word it lists
+    ['declare -n V=FOO; for V in GIT_EXTERNAL_DIFF; do export V=./x; done; git diff HEAD', 'loops over a nameref'],
+    ['declare -n V=FOO; for V in GIT_CONFIG_COUNT; do V=0; done', 'for V'],
+    ['typeset -n V=FOO; select V in GIT_DIR; do V=x; done', 'select V'],
+    ['f() { for V in GIT_DIR; do V=x; done; }; declare -n V=FOO; f', 'for V'],
+    ["eval 'declare -n V=FOO'; for V in GIT_DIR; do V=x; done", 'for V'],
+    // the refusal says why and what to do instead
+    ['declare -n V=GIT_EXTERNAL_DIFF', "so setting the reference sets that variable. Use the variable's own name"],
     // Overwriting the settings env as a statement keeps it exported with the
     // new value, the same as removing it.
     ['GIT_CONFIG_COUNT=0; git -C evil log -p -1', 'overwrites the GIT_CONFIG_'],
