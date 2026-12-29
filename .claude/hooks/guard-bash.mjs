@@ -2977,8 +2977,9 @@ function checkSegment(words, state) {
         const reach = args.find((a) => !a.startsWith('-') && a.includes('=') && CONFIG_REACH_ENV.test(a.slice(a.indexOf('=') + 1)));
         if (reach !== undefined) return blockConfigReach(`${cmd} -n ${reach}`);
         // `declare -n V=GIT_EXTERNAL_DIFF; export V=./x` sets the risky variable
-        // through the reference, under a name no later check sees (#345).
-        const risky = args.find((a) => !a.startsWith('-') && a.includes('=') && riskyVariable({ [a.slice(a.indexOf('=') + 1)]: null }) !== undefined);
+        // through the reference, under a name no later check sees (#345). Every
+        // operand has an `=` here: one without it was refused as `ref` above.
+        const risky = args.find((a) => !a.startsWith('-') && riskyVariable({ [a.slice(a.indexOf('=') + 1)]: null }) !== undefined);
         if (risky !== undefined) return blockRiskyNameref(`${cmd} -n ${risky}`);
     }
     // `declare +x NAME` un-exports NAME, as `export -n NAME` does; both are

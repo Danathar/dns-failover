@@ -86,6 +86,8 @@ const allowed = [
     // a nameref to a harmless GIT_* or PYTHON* name sets nothing risky (#345)
     'declare -n r=GIT_AUTHOR_NAME; git log -1',
     'typeset -n r=PYTHONUNBUFFERED; git log -1',
+    // after an operand, bash rejects a `-` word as a name: it is not a nameref target
+    'declare -n r=FOO -g=GIT_DIR; git log -1',
     'declare -n',
     // setpriv clears the environment only with --reset-env before its command
     'setpriv --no-new-privs git status',
@@ -861,6 +863,8 @@ const blocked = [
     ['declare -gnx V=NODE_OPTIONS', 'declare -n V=NODE_OPTIONS'],
     ['declare -n V=PYTHONPATH; export V=x; python3 -m pytest', 'declare -n V=PYTHONPATH'],
     ['declare -n A=FOO V=LD_PRELOAD', 'declare -n V=LD_PRELOAD'],
+    // the refusal says why and what to do instead
+    ['declare -n V=GIT_EXTERNAL_DIFF', "so setting the reference sets that variable. Use the variable's own name"],
     // Overwriting the settings env as a statement keeps it exported with the
     // new value, the same as removing it.
     ['GIT_CONFIG_COUNT=0; git -C evil log -p -1', 'overwrites the GIT_CONFIG_'],
