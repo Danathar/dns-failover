@@ -252,6 +252,20 @@
             "original": "/^-[BEIOPRSbdqsuvx]*m([\\s\\S]*)$/",
             "replacement": "/^-[BEIOPRSbdqsuvx]*m([\\s\\S]*)/",
             "reason": "Equivalent in pythonModule(): `[\\s\\S]*` matches every character, newline included, and is greedy, so the group always runs to the end of the word and `$` holds wherever the pattern matches. Matches and captures are the same with or without it."
+        },
+        {
+            "file": ".claude/hooks/guard-bash.mjs",
+            "mutator": "ConditionalExpression",
+            "original": "state.functions.size > 0",
+            "replacement": "true",
+            "reason": "Harmless over-refusal: with no function on the line it is read again once, when a trap is first set. A second reading can only add a refusal, and trapWasSet keeps nested texts from repeating it."
+        },
+        {
+            "file": ".claude/hooks/guard-bash.mjs",
+            "mutator": "EqualityOperator",
+            "original": "state.functions.size > 0",
+            "replacement": "state.functions.size >= 0",
+            "reason": "Harmless over-refusal: with no function on the line it is read again once, when a trap is first set. A second reading can only add a refusal, and trapWasSet keeps nested texts from repeating it."
         }
     ]
 }

@@ -3833,6 +3833,16 @@ test('a loop or an exit with no risky variable reaching git is still allowed', (
     }
 });
 
+// A function written above a trap makes the line that sets the trap read twice. The texts
+// nested in it are not: twice at each of 20 levels is a million readings, and the hook
+// then refuses the command because it could not finish.
+test('a trap below a function does not read every nested text twice', () => {
+    let text = 'git log -1';
+    for (let i = 0; i < 20; i++) text = `bash <<'E${i}'\n${text}\nE${i}`;
+    const r = run(`f() { echo hi; }; trap 'git log -1' EXIT; ${text}`);
+    assert.equal(r.status, 0, r.stderr);
+});
+
 test('a function call with no risky variable is still allowed', () => {
     for (const command of [
         'f() { git log -1; }; f',
