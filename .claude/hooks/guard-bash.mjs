@@ -115,6 +115,9 @@
 //     LD_LIBRARY_PATH) or BASH_ENV set inline or exported, which run another
 //     file inside the approved one; ruff with RUFF_OUTPUT_FILE, which writes
 //     its report over the file it names.
+//   - a nameref (`declare -n`, `typeset -n`, `local -n`) to a variable that is
+//     refused when set, such as GIT_EXTERNAL_DIFF, PYTHONPATH or LD_PRELOAD,
+//     on any command line: setting the reference sets that variable (#345).
 //   - PS4 set to anything but plain text, on any command line: under `set -x`
 //     (or SHELLOPTS=xtrace) bash expands it before each command it traces, so
 //     `PS4='$(./x)'; set -x; git log` runs ./x (#332). A value holding `$`, a
@@ -651,6 +654,13 @@ function blockConfigReach(what) {
         `Blocked: \`${what}\` changes where git reads its global config (HOME, XDG_CONFIG_HOME) or which ` +
             'program runs as git (PATH), so a folder a branch committed can make git run a program. ' +
             'Run commands with the HOME and PATH you already have.'
+    );
+}
+
+function blockRiskyNameref(what) {
+    return block(
+        `Blocked: \`${what}\` makes a nameref to a variable that can make a program run another file or write one, ` +
+            'so setting the reference sets that variable. Use the variable\'s own name, or point the nameref elsewhere.'
     );
 }
 
@@ -2966,6 +2976,10 @@ function checkSegment(words, state) {
         // `declare -n r=HOME; r=/tmp` assigns HOME through the reference.
         const reach = args.find((a) => !a.startsWith('-') && a.includes('=') && CONFIG_REACH_ENV.test(a.slice(a.indexOf('=') + 1)));
         if (reach !== undefined) return blockConfigReach(`${cmd} -n ${reach}`);
+        // `declare -n V=GIT_EXTERNAL_DIFF; export V=./x` sets the risky variable
+        // through the reference, under a name no later check sees (#345).
+        const risky = args.find((a) => !a.startsWith('-') && a.includes('=') && riskyVariable({ [a.slice(a.indexOf('=') + 1)]: null }) !== undefined);
+        if (risky !== undefined) return blockRiskyNameref(`${cmd} -n ${risky}`);
     }
     // `declare +x NAME` un-exports NAME, as `export -n NAME` does; both are
     // recorded so the GIT_CONFIG_* rule in checkGit() refuses a later git.

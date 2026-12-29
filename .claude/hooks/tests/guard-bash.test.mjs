@@ -83,6 +83,9 @@ const allowed = [
     // a nameref to a name other than GIT_CONFIG_* is fine
     'declare -n r=FOO; git log -1',
     'local -n ref=arr',
+    // a nameref to a harmless GIT_* or PYTHON* name sets nothing risky (#345)
+    'declare -n r=GIT_AUTHOR_NAME; git log -1',
+    'typeset -n r=PYTHONUNBUFFERED; git log -1',
     'declare -n',
     // setpriv clears the environment only with --reset-env before its command
     'setpriv --no-new-privs git status',
@@ -851,6 +854,13 @@ const blocked = [
     ['declare -nx r=GIT_CONFIG_KEY_0; unset r; git show', 'declare -n r=GIT_CONFIG_KEY_0'],
     ['declare -n q=$v; unset q; git show', 'can remove the GIT_CONFIG_'],
     ['r=GIT_CONFIG_COUNT; declare -n r; unset r; git show', 'declare -n r'],
+    // a nameref to a risky variable sets it under another name (#345)
+    ['declare -n V=GIT_EXTERNAL_DIFF; export V=./x; git diff HEAD', 'declare -n V=GIT_EXTERNAL_DIFF'],
+    ['typeset -n V=GIT_DIR; V=x; git log -1', 'typeset -n V=GIT_DIR'],
+    ['f() { local -n V=GIT_PAGER; V=./x; git log -1; }; f', 'local -n V=GIT_PAGER'],
+    ['declare -gnx V=NODE_OPTIONS', 'declare -n V=NODE_OPTIONS'],
+    ['declare -n V=PYTHONPATH; export V=x; python3 -m pytest', 'declare -n V=PYTHONPATH'],
+    ['declare -n A=FOO V=LD_PRELOAD', 'declare -n V=LD_PRELOAD'],
     // Overwriting the settings env as a statement keeps it exported with the
     // new value, the same as removing it.
     ['GIT_CONFIG_COUNT=0; git -C evil log -p -1', 'overwrites the GIT_CONFIG_'],
