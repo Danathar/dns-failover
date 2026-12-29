@@ -2702,13 +2702,19 @@ function checkSegment(words, state) {
             // `function NAME { CMD; }`: the body follows the name. `coproc NAME { CMD; }`
             // names a compound command; `coproc CMD` runs CMD.
             if (w[0] === 'function' || (w[0] === 'coproc' && w[2] === '{')) w.shift();
+            if (LOOP_OPENERS.has(w[0])) state.functionCalls.seen = true;
             w.shift();
         }
+        // A loop runs its commands again after its last one, with what that pass
+        // exported, so checkCommand() reads the line again as for a function call.
+        // `while` and `until` are keywords, skipped above; `for` and `select` stand here.
+        if (LOOP_OPENERS.has(w[0])) state.functionCalls.seen = true;
         // A call of a function that runs git or a pre-approved check: a variable in
         // front of it reaches what the body runs, so it is recorded as exported, and
         // checkCommand() reads the line again with it. Read before the wrappers
-        // below, since a function may be named like one (`nice`, `env`).
-        if (state.gitFunctions.has(w[0])) {
+        // below, since a function may be named like one (`nice`, `env`). With a trap
+        // set, any function may call `exit`, which hands the variable to the action.
+        if (state.gitFunctions.has(w[0]) || (state.functionCalls.trapSet && state.functions.has(w[0]))) {
             for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
             state.functionCalls.seen = true;
         }
@@ -3255,6 +3261,10 @@ function checkSegment(words, state) {
             const r = checkCommand(action, nested());
             if (r) return r;
         }
+    }
+    // `GIT_EXTERNAL_DIFF=x exit` runs an EXIT trap with that variable.
+    if (cmd === 'exit') {
+        for (const [name, value] of Object.entries(inlineEnv)) recordExported(state, name, value);
     }
     if (cmd === 'systemctl') return checkSystemctl(args);
     if (cmd === 'service') return checkService(args);
@@ -3822,6 +3832,7 @@ function groupRunRefusal(seg, closer) {
 // still stands where a command name does.
 const GROUP_OPENERS = new Set(['{', 'if', 'for', 'while', 'until', 'select', 'case']);
 const GROUP_CLOSERS = { '}': ['{'], fi: ['if'], done: ['for', 'while', 'until', 'select'], esac: ['case'] };
+const LOOP_OPENERS = new Set(GROUP_CLOSERS.done);
 const GROUP_LEADING_WORDS = new Set(['!', 'then', 'else', 'elif', 'do']);
 const COPROC_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -4265,6 +4276,7 @@ export function checkCommand(command, state = {}) {
     // One object shared down the chain of child states, as gitFunctions is.
     state.functionCalls ??= {};
     const ghRepoWasUnknown = state.functionCalls.ghRepoUnknown;
+    const trapWasSet = state.functionCalls.trapSet;
     // Every function defined on the line, shared the same way: gitFunctions leaves
     // out those of a line that runs only gh.
     state.functions ??= new Set();
@@ -4315,7 +4327,10 @@ export function checkCommand(command, state = {}) {
     // The same when this text made the GH_REPO repository unknown (forgetGhRepo());
     // if it was unknown before, the first reading knew, so nesting does not repeat the work.
     const ghRepoForgotten = state.functionCalls.ghRepoUnknown && !ghRepoWasUnknown;
-    if (ghRepoForgotten || (state.functionCalls.seen && Object.keys(state.exportedEnv ?? {}).length)) {
+    // A function written above the trap was read before the trap was known, so a call
+    // in its body with a variable in front recorded nothing: read the line again.
+    const trapNewlySet = state.functionCalls.trapSet && !trapWasSet && state.functions.size > 0;
+    if (ghRepoForgotten || trapNewlySet || (state.functionCalls.seen && Object.keys(state.exportedEnv ?? {}).length)) {
         const again = Object.assign(Object.create(state), { cwd: startCwd });
         for (const words of segments) {
             state.line = command;
