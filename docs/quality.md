@@ -63,7 +63,7 @@ changes (#134).
   `scripts/mutation-check.mjs` is dependency-free and `stryker.config.mjs` holds the Stryker settings.
 - **Result:** exit 0 means no new survivor, 1 a new survivor (each listed with a ready-to-fill ledger entry,
   and in the step summary under GitHub Actions) or changed lines the time budget did not reach, 2 the check
-  could not run. A full guard test run is about 30 s (about 85 s on the CI runner) and runs once per mutant.
+  could not run. A full guard test run is about 15 s and runs once per mutant.
 - **Stopping early:** the hook command preloads `scripts/stop-at-first-failure.mjs`, so a hook test file
   exits at its first failing test; the mutant is already caught (#256). The other test file still runs to
   its end or its own first failure, and a survivor still pays for the full run. The temporary directories
