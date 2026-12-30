@@ -19,7 +19,7 @@
 //      (splitRange). The hook command preloads stop-at-first-failure.mjs,
 //      so a hook test file stops at the first test that catches a mutant
 //      (#256).
-//   3. A full guard test run takes about 30 s per mutant, so a large hook
+//   3. A full guard test run takes about 15 s per mutant, so a large hook
 //      change can outlast the CI job. After --budget-minutes (default 40) the
 //      check stops Stryker, and the lines it did not reach are listed as not
 //      checked; the runs it finished are still reported.
@@ -49,7 +49,7 @@ export const CONFIG = 'stryker.config.mjs';
 // tempDirName in stryker.config.mjs: removed after a run is stopped.
 export const STRYKER_TMP = '.stryker-tmp';
 export const SURVIVING = new Set(['Survived', 'NoCoverage']);
-// A full guard test run takes about 30 s and runs once per mutant, so a large
+// A full guard test run takes about 15 s and runs once per mutant, so a large
 // hook change can take longer than the CI job may run. The check stops
 // starting and stops running Stryker after this many minutes and reports the
 // runs it finished; the CI job's own limit is 45 minutes.

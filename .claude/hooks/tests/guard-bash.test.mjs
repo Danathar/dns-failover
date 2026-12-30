@@ -1,6 +1,9 @@
-// Tests for .claude/hooks/guard-bash.mjs. Each case spawns the hook exactly
-// as Claude Code does: JSON on stdin, decision from the exit code (0 allow,
-// 2 block) and stderr.
+// Tests for .claude/hooks/guard-bash.mjs. Most cases call checkCommand(), the
+// whole decision, in this process (run()): starting node once per case took
+// most of the suite's time, and the mutation check runs the suite once per
+// mutant. The cases about the hook as a program (its input, exit code, stderr
+// and time limit) spawn it as Claude Code does (runHook()): JSON on stdin,
+// decision from the exit code (0 allow, 2 block) and stderr.
 //
 // The dns-upstream-check.py exemption and the pytest operand rule look at the
 // disk, so the cases run against a throwaway project directory
@@ -16,7 +19,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { closeParen, wrapperTarget } from '../shell-reader.mjs';
+import { BUDGET_MS, checkCommand } from '../guard-bash.mjs';
+import { closeParen, OverBudget, startBudget, wrapperTarget } from '../shell-reader.mjs';
 
 const HOOK = fileURLToPath(new URL('../guard-bash.mjs', import.meta.url));
 
@@ -30,15 +34,40 @@ symlinkSync('/etc/passwd', join(WORK, 'pidlink'));
 symlinkSync('/nonexistent-dnsf-target', join(WORK, 'dangling'));
 const WORK2 = mkdtempSync(join(tmpdir(), 'dnsf-guard-work-'));
 after(() => rmSync(WORK2, { recursive: true, force: true }));
-after(() => rmSync(PROJECT, { recursive: true, force: true }));
+after(() => {
+    process.chdir(tmpdir());
+    rmSync(PROJECT, { recursive: true, force: true });
+});
+// The hook reads both; Claude Code starts it in the project directory.
+process.env.CLAUDE_PROJECT_DIR = PROJECT;
+process.chdir(PROJECT);
 
-function run(command, toolName = 'Bash', extra = {}) {
+/**
+ * Decide on one command in this process, with the exit code and stderr main()
+ * gives it. Any error but OverBudget fails the test; main() would refuse on it.
+ */
+function run(command, { cwd } = {}) {
+    startBudget(BUDGET_MS);
+    try {
+        const result = checkCommand(command, cwd === undefined ? {} : { cwd });
+        return result ? { status: 2, stderr: `guard-bash: ${result.reason}\n` } : { status: 0, stderr: '' };
+    } catch (err) {
+        if (!(err instanceof OverBudget)) throw err;
+        // main() words this refusal, so ask the program.
+        return runHook(command, 'Bash', cwd === undefined ? {} : { cwd });
+    } finally {
+        // The clock is shared by the module: stop it for tests that call the reader directly.
+        startBudget(Infinity);
+    }
+}
+
+/** Run the hook as Claude Code does. */
+function runHook(command, toolName = 'Bash', extra = {}) {
     const input = JSON.stringify({ tool_name: toolName, tool_input: { command }, ...extra });
     return spawnSync(process.execPath, [HOOK], {
         input,
         encoding: 'utf8',
         cwd: PROJECT,
-        env: { ...process.env, CLAUDE_PROJECT_DIR: PROJECT },
     });
 }
 
@@ -1776,29 +1805,29 @@ const hostBlocked = [
 ];
 
 test('pytest is refused when the payload says the shell is outside the project', () => {
-    const r = run('python3 -m pytest', 'Bash', { cwd: '/tmp' });
+    const r = run('python3 -m pytest', { cwd: '/tmp' });
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /working directory/);
-    assert.equal(run('python3 -m pytest', 'Bash', { cwd: PROJECT }).status, 0);
-    assert.equal(run('python3 -m pytest', 'Bash', { cwd: join(PROJECT, 'tests') }).status, 0);
+    assert.equal(run('python3 -m pytest', { cwd: PROJECT }).status, 0);
+    assert.equal(run('python3 -m pytest', { cwd: join(PROJECT, 'tests') }).status, 0);
 });
 
 test('git diff paths are read from the folder the payload says the shell is in', () => {
-    assert.equal(run('git diff -- a b', 'Bash', { cwd: '/etc' }).status, 2);
+    assert.equal(run('git diff -- a b', { cwd: '/etc' }).status, 2);
     // A path inside the checkout is still read from a folder outside it, whose repository git uses.
-    assert.equal(run(`git diff -- ${PROJECT}/README.md`, 'Bash', { cwd: '/etc' }).status, 2);
-    assert.equal(run(`git -C ${PROJECT} diff -- README.md`, 'Bash', { cwd: '/etc' }).status, 0);
-    assert.equal(run('git diff -- ../README.md', 'Bash', { cwd: join(PROJECT, 'tests') }).status, 0);
+    assert.equal(run(`git diff -- ${PROJECT}/README.md`, { cwd: '/etc' }).status, 2);
+    assert.equal(run(`git -C ${PROJECT} diff -- README.md`, { cwd: '/etc' }).status, 0);
+    assert.equal(run('git diff -- ../README.md', { cwd: join(PROJECT, 'tests') }).status, 0);
 });
 
 test('git diff from a session directory outside the project is refused (#216)', () => {
     // The Bash tool keeps a cd from an earlier call; outside any repository
     // git falls back to --no-index and prints both files.
     for (const command of ['git diff -- notes.txt .env', 'git diff -- notes.txt README.md', 'git diff notes.txt README.md']) {
-        const r = run(command, 'Bash', { cwd: WORK2 });
+        const r = run(command, { cwd: WORK2 });
         assert.equal(r.status, 2, `${command}: ${r.stderr}`);
     }
-    assert.equal(run('git diff -- README.md', 'Bash', { cwd: PROJECT }).status, 0);
+    assert.equal(run('git diff -- README.md', { cwd: PROJECT }).status, 0);
 });
 
 test('git log and git show are refused once the shell has left the project (#220)', () => {
@@ -1829,7 +1858,7 @@ test('git log and git show are refused once the shell has left the project (#220
     }
     // The Bash tool keeps a cd from an earlier call.
     for (const command of ['git log -p -1', 'git show HEAD']) {
-        const r = run(command, 'Bash', { cwd: WORK2 });
+        const r = run(command, { cwd: WORK2 });
         assert.equal(r.status, 2, `${command}: ${r.stderr}`);
         assert.match(r.stderr, refusal, command);
     }
@@ -1863,8 +1892,8 @@ test('git log and git show are refused once the shell has left the project (#220
         const r = run(command);
         assert.equal(r.status, 2, `${command}: ${r.stderr}`);
     }
-    assert.equal(run(`git -C ${PROJECT} log -1`, 'Bash', { cwd: WORK2 }).status, 0);
-    assert.equal(run(`cd ${PROJECT} && git log -1`, 'Bash', { cwd: WORK2 }).status, 0);
+    assert.equal(run(`git -C ${PROJECT} log -1`, { cwd: WORK2 }).status, 0);
+    assert.equal(run(`cd ${PROJECT} && git log -1`, { cwd: WORK2 }).status, 0);
     // The refusal says what was refused, why, and how to go on.
     const message =
         'Blocked: `git log` run from a folder outside the checkout, or one this hook cannot place inside it ' +
@@ -2151,7 +2180,7 @@ test('the new arithmetic rules leave ordinary lines alone (#249)', () => {
 
 test('a line of unclosed $[ is refused within the time budget', () => {
     const started = Date.now();
-    const r = run('$['.repeat(200000));
+    const r = runHook('$['.repeat(200000));
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /could not finish checking/);
     assert.ok(Date.now() - started < 12000);
@@ -2160,7 +2189,7 @@ test('a line of unclosed $[ is refused within the time budget', () => {
 test('long words and nested openers do not outrun the time budget (#249)', () => {
     for (const command of [`echo ${'['.repeat(200000)}=1`, `echo ${'$['.repeat(6000)}${'a '.repeat(150000)}`]) {
         const started = Date.now();
-        run(command);
+        runHook(command);
         assert.ok(Date.now() - started < 12000, command.slice(0, 20));
     }
 });
@@ -3455,12 +3484,32 @@ test('a secret-file refusal of a checker says why and what to do instead', () =>
     }
 });
 
+test('the hook program answers as checkCommand() does: exit code, stderr and the payload folder', () => {
+    for (const [command, extra, status] of [
+        ['git status', {}, 0],
+        ['sudo true', {}, 2],
+        ['python3 -m pytest', { cwd: join(PROJECT, 'tests') }, 0],
+        ['python3 -m pytest', { cwd: '/tmp' }, 2],
+        // no folder in the payload: the one the hook was started in
+        ['python3 -m pytest', {}, 0],
+        ['python3 -m pytest', { cwd: 7 }, 0],
+    ]) {
+        const label = `${command} ${JSON.stringify(extra)}`;
+        const hook = runHook(command, 'Bash', extra);
+        assert.equal(hook.status, status, `${label}: ${hook.stderr}`);
+        assert.equal(hook.stdout, '', label);
+        const { cwd } = extra;
+        const direct = run(command, typeof cwd === 'string' ? { cwd } : {});
+        assert.deepEqual({ status: hook.status, stderr: hook.stderr }, direct, label);
+    }
+});
+
 test('ignores non-Bash tools', () => {
-    assert.equal(run('gh pr create', 'Edit').status, 0);
+    assert.equal(runHook('gh pr create', 'Edit').status, 0);
 });
 
 test('empty command is allowed', () => {
-    assert.equal(run('').status, 0);
+    assert.equal(runHook('').status, 0);
 });
 
 test('malformed hook input fails closed', () => {
@@ -3880,7 +3929,7 @@ test('the second reading of a line refuses only for what the line carries over',
 
 test('a substitution is read again from the directory the line started in', () => {
     // `../tests/unit` is inside the project from tests/, not from the root the line ends in.
-    const r = run('export PYTHONDONTWRITEBYTECODE=1; x=$(python3 -m pytest ../tests/unit); cd ..', 'Bash', {
+    const r = run('export PYTHONDONTWRITEBYTECODE=1; x=$(python3 -m pytest ../tests/unit); cd ..', {
         cwd: join(PROJECT, 'tests'),
     });
     assert.equal(r.status, 0, r.stderr);
