@@ -4,8 +4,8 @@ Both units need root for one thing each: dns-upstream-check signals dnsmasq,
 which runs as another user, and tailscale-dns-failover reads its config under
 /root. These tests fail when a unit loses a restriction, and also when a
 restriction is tightened, or a path moved, in a way that would stop the
-program: a wrong sandbox takes failover down. They read the files only; they
-do not show that systemd accepts the units or that the services start.
+program: a wrong sandbox takes failover down. They read the files only;
+tests/e2e/systemd.sh starts the services under a real systemd.
 """
 import re
 from pathlib import Path
@@ -38,10 +38,10 @@ SANDBOX = {
 }
 
 
-def service(relative):
+def parse(text):
     """The [Service] settings of a unit, each key mapped to the list of its values."""
     settings, section = {}, None
-    for line in (ROOT / relative).read_text().splitlines():
+    for line in text.splitlines():
         line = line.strip()
         if not line or line[0] in "#;":
             continue
@@ -51,6 +51,17 @@ def service(relative):
             key, _, value = line.partition("=")
             settings.setdefault(key.strip(), []).append(value.strip())
     return settings
+
+
+def service(relative):
+    return parse((ROOT / relative).read_text())
+
+
+def runs_as_root(settings):
+    """Whether systemd starts the service as root. The last value of a key counts."""
+    user = settings.get("User", [""])[-1]
+    dynamic = settings.get("DynamicUser", ["no"])[-1].lower() in ("1", "yes", "y", "true", "t", "on")
+    return user in ("root", "0") or (not user and not dynamic)
 
 
 def find(pattern, relative):
@@ -63,9 +74,24 @@ def test_every_root_service_is_covered():
     units = [path for folder in (ROOT, ROOT / "tailscale-dns-failover") for path in folder.glob("*.service")]
     root_units = {
         str(path.relative_to(ROOT)) for path in units
-        if not {"User", "DynamicUser"} & service(path.relative_to(ROOT)).keys()
+        if runs_as_root(service(path.relative_to(ROOT)))
     }
     assert root_units == set(SANDBOX)
+
+
+@pytest.mark.parametrize(("lines", "root"), [
+    ("", True),
+    ("User=root", True),
+    ("User=0", True),
+    ("User=", True),
+    ("DynamicUser=no", True),
+    ("User=stubby\nUser=root", True),
+    ("User=stubby", False),
+    ("DynamicUser=true", False),
+    ("DynamicUser=yes", False),
+])
+def test_a_unit_that_names_root_counts_as_a_root_service(lines, root):
+    assert runs_as_root(parse(f"[Service]\n{lines}\n")) is root
 
 
 @pytest.mark.parametrize(("unit", "key"), [(unit, key) for unit, keys in SANDBOX.items() for key in keys])

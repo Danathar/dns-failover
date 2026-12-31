@@ -57,15 +57,14 @@ expect_prop() { # unit property expected
     [ "$got" = "$3" ] || fail "$1.service: $2 is '$got', expected '$3'"
 }
 
-# Start a oneshot and require that it really ran and succeeded. A unit skipped
-# by a Condition also starts "successfully". reset-failed clears the start rate
-# limit, which runs this close together would hit.
+# Start a oneshot: systemctl waits for it and fails when the program does. It
+# does not fail for a unit skipped by a Condition, and systemd unloads a finished
+# unit, so systemctl show then reports defaults, not that run. Every caller
+# therefore checks a file that only this run can have written. reset-failed
+# clears the start rate limit, which runs this close together would hit.
 run_service() { # unit
     systemctl reset-failed "$1.service" 2>/dev/null || true
-    systemctl start "$1.service" || fail "$1.service did not start"
-    expect_prop "$1" ConditionResult yes
-    expect_prop "$1" Result success
-    expect_prop "$1" ExecMainStatus 0
+    systemctl start "$1.service" || fail "$1.service did not succeed"
 }
 
 start_upstream() { # name port example-ip cloudflare-ip
@@ -180,7 +179,6 @@ start_upstream primary 5453 192.0.2.1 192.0.2.2
 start_upstream backup 5454 198.51.100.1 198.51.100.2
 [ ! -e "$SERVERS" ] || fail "$SERVERS exists before the monitor ran"
 systemctl start dnsmasq.service
-expect_prop "$CHECK" Result success
 expect_selected 5453
 expect_answer 53 192.0.2.1
 pid=$(prop dnsmasq MainPID)

@@ -76,7 +76,7 @@ workflow permanently, delete the file in a pull request.
 
 | file | `name:` | what it does and when it runs |
 |---|---|---|
-| `ci.yml` | `CI` | jobs `Lint`, `Unit tests (debian 12)`, `Unit tests (debian 13)`, `E2E (debian container)`; every pull request and every push to `main` |
+| `ci.yml` | `CI` | jobs `Lint`, `Unit tests (debian 12)`, `Unit tests (debian 13)`, `E2E (debian container)`, and the not required `Systemd sandbox (debian 12)` and `Systemd sandbox (debian 13)`; every pull request and every push to `main` |
 | `coverage-gate.yml` | `Coverage gate` | measures coverage of the Python code under the tests and fails below `fail_under` in `pyproject.toml`; pull requests and pushes to `main` |
 | `policy-check.yml` | `Policy check` | runs `scripts/check-policies.mjs` over `policies/` and `risk-config.json`, then its tests; pull requests and pushes to `main` |
 | `agent-tooling.yml` | `Agent tooling` | `node --test 'scripts/tests/*.test.mjs'` and `node --test '.claude/hooks/tests/*.test.mjs'`; pull requests and pushes to `main` |
