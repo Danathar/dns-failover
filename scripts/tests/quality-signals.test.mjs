@@ -220,7 +220,7 @@ test('the check patterns read the spellings the page and the workflows use', () 
 
 test('the workflow reader finds every step that runs something', () => {
     const ci = workflowJobs('.github/workflows/ci.yml');
-    assert.deepEqual(Object.keys(ci).sort(), ['E2E (debian container)', 'Lint', 'Unit tests (debian 12)', 'Unit tests (debian 13)']);
+    assert.deepEqual(Object.keys(ci).sort(), ['E2E (debian container)', 'Lint', 'Systemd sandbox (debian 12)', 'Systemd sandbox (debian 13)', 'Unit tests (debian 12)', 'Unit tests (debian 13)']);
     assert.deepEqual(ci.Lint.map((s) => s.step), ['Ruff (pinned)', 'Install pinned shellcheck', 'shellcheck (installers and e2e scripts)']);
     assert.match(ci['Unit tests (debian 13)'].at(-1).run, /^python3 --version\npython3 -m pytest$/);
 });

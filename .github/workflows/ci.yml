@@ -98,3 +98,26 @@ jobs:
         env:
           SRC: ${{ github.workspace }}
         run: timeout 300 bash tests/e2e/in-container.sh
+
+  systemd:
+    name: Systemd sandbox (${{ matrix.name }})
+    # Not in a job container: the test boots systemd in its own container.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: debian 12
+            image: mirror.gcr.io/library/debian:12
+          - name: debian 13
+            image: mirror.gcr.io/library/debian:13
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run both services under systemd
+        # Fake APIs and placeholder credentials; the container has no network.
+        env:
+          E2E_IMAGE: ${{ matrix.image }}
+        run: timeout 600 tests/e2e/systemd.sh

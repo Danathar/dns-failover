@@ -58,7 +58,10 @@ Code is exercised only through the unit tests (fakes, stubs and temp
 directories) and the end-to-end test inside a throwaway container
 (`tests/e2e/run.sh`, which refuses to start outside a container). No workflow
 runs the installers or the monitor on the runner itself, except that isolated
-job.
+job and the `Systemd sandbox` jobs (`tests/e2e/systemd.sh`), which run the
+monitor against a fake API in a throwaway container with no network. That
+container is privileged, because it boots systemd, so the script refuses to run
+outside GitHub Actions.
 
 The Claude Code Bash guard, `.claude/hooks/guard-bash.mjs` (added by the
 agent-tooling change set, with `.claude/settings.json`), is an additional
