@@ -74,6 +74,19 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(len(self.api.writes), 2)
         self.assertIs(self.api.value['preferences']['overrideLocalDNS'], True)
 
+    def test_failed_check_restarts_the_five_minute_wait(self):
+        self.config['auto_restore'] = True
+        self.fail_three_checks()
+        for now in range(60, 320, 20):
+            self.tick(now, primary=True)
+        self.tick(320)
+        for now in range(340, 640, 20):
+            self.tick(now, primary=True)
+        self.assertEqual(len(self.api.writes), 1)
+        self.tick(640, primary=True)
+        self.assertEqual(len(self.api.writes), 2)
+        self.assertIs(self.api.value['preferences']['overrideLocalDNS'], True)
+
     def test_manual_off_never_auto_enabled(self):
         self.config['auto_restore'] = True
         self.api = FakeAPI(enabled=False)
@@ -236,6 +249,13 @@ class MonitorTests(unittest.TestCase):
         self.assertIsNone(monitor.resolver_id('https://unrelated.example/profile'))
         self.assertIsNone(monitor.resolver_id('2606:1a40::22'))
 
+    def test_only_controld_addresses_name_a_profile(self):
+        # The same trailing bytes as 'example' above, outside ControlD's networks.
+        self.assertIsNone(monitor.resolver_id('2606:4700::7:9072:7912:0'))
+        self.assertIsNone(monitor.resolver_id('http://dns.controld.com/example'))
+        self.assertIsNone(monitor.resolver_id('https://dns.controld.com/YOUR_CONTROLD_PROFILE_ID'))
+        self.assertIsNone(monitor.resolver_id('https://dns.controld.com/'))
+
     def test_mixed_global_nameservers_are_not_changed(self):
         self.api.value['nameservers'].append({'address': '1.1.1.1'})
         with self.assertRaises(RuntimeError):
@@ -250,8 +270,16 @@ class MonitorTests(unittest.TestCase):
         self.assertFalse(monitor.good_dns_answer(good, 124))
         self.assertFalse(monitor.good_dns_answer(header + question + answer + b'\0\0\0\0', 123))
         self.assertFalse(monitor.good_dns_answer(good[:10], 123))
-        for flags in (0x8182, 0x8183, 0x8380):
+        # 0x0100 is a query sent back, not a response.
+        for flags in (0x8182, 0x8183, 0x8380, 0x0100):
             self.assertFalse(monitor.good_dns_answer(struct.pack('!6H', 123, flags, 1, 1, 0, 0) + good[12:], 123))
+
+    def test_dns_probe_counts_only_internet_ipv4_records(self):
+        question = b'\x07example\x03com\0' + struct.pack('!HH', 1, 1)
+        header = struct.pack('!6H', 123, 0x8180, 1, 1, 0, 0)
+        for rrtype, rrclass, data in ((16, 1, b'\x03abc'), (1, 3, b'\x01\x02\x03\x04'), (1, 1, b'\x01\x02')):
+            record = b'\xc0\x0c' + struct.pack('!HHIH', rrtype, rrclass, 60, len(data)) + data
+            self.assertFalse(monitor.good_dns_answer(header + question + record, 123))
 
     def test_real_client_normalizes_api_readback_for_update(self):
         client = monitor.Client({})
