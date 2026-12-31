@@ -42,6 +42,17 @@ sudo /usr/local/sbin/tailscale-dns-failover --dry-run
 sudo systemctl enable --now tailscale-dns-failover.timer
 ```
 
+The dry run starts the program directly, so it does not test the systemd sandbox
+the scheduled service runs in. Wait a minute for the first scheduled run (before
+it, this command reports success too), then check the service itself:
+
+```sh
+systemctl show -p Result,ExecMainStatus tailscale-dns-failover.service
+```
+
+Expect `Result=success` and `ExecMainStatus=0`. If not, see
+[Troubleshooting](../README.md#troubleshooting) in the parent README.
+
 ## Failure and recovery rules
 
 The timer runs about every 20 seconds. Each check sends DNS-over-HTTPS queries

@@ -174,6 +174,17 @@ After the dry run succeeds, enable the timer:
 sudo systemctl enable --now tailscale-dns-failover.timer
 ```
 
+The dry run starts the program directly, so it does not test the systemd sandbox
+the scheduled service runs in. Wait a minute for the first scheduled run (before
+it, this command reports success too), then check the service itself:
+
+```sh
+systemctl show -p Result,ExecMainStatus tailscale-dns-failover.service
+```
+
+Expect `Result=success` and `ExecMainStatus=0`. If not, see
+[Troubleshooting](#troubleshooting).
+
 This affects the whole tailnet. Devices must accept Tailscale DNS settings.
 Automatic recovery normally applies only after the monitor itself disabled
 override; it does not take ownership of an already manually disabled setting.
@@ -264,7 +275,9 @@ and a fake `/proc`; they need no credentials, network, root access or running
 services. `tests/e2e/run.sh` starts a Debian container (podman or docker) in
 which real dnsmasq processes act as the two upstreams and a frontend, and the
 real `dns-upstream-check.py` switches between them. Neither touches the host's
-DNS, systemd units or Tailscale. Live health and API access are checked
+DNS, systemd units or Tailscale. CI also runs both services in their systemd
+sandbox, in a container that boots systemd (`tests/e2e/systemd.sh`, which
+refuses to run anywhere else). Live health and API access are checked
 separately with the installed monitor's `--dry-run`, by a person, on the
 server.
 
