@@ -10,3 +10,21 @@ ExecStart=/usr/local/sbin/dns-upstream-check
 RuntimeDirectory=dns-upstream
 RuntimeDirectoryPreserve=yes
 TimeoutStartSec=15
+# Sandbox. The only writable path is RuntimeDirectory, /run/dns-upstream.
+# CAP_KILL stays: dnsmasq runs as its own user, and without it the reload
+# signal is refused. ProtectProc= is left out because the program reads
+# /proc/<pid>/comm before it signals.
+CapabilityBoundingSet=CAP_KILL
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

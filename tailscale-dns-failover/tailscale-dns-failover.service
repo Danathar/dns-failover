@@ -11,3 +11,21 @@ StateDirectory=tailscale-dns-failover
 StateDirectoryMode=0700
 TimeoutStartSec=75
 UMask=0077
+# Sandbox. The only writable path is StateDirectory,
+# /var/lib/tailscale-dns-failover. ProtectHome must stay read-only, not yes:
+# the config is under /root. No capability is needed, because root owns the
+# config and the state and the program signals nothing.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

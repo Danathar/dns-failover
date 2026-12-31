@@ -82,7 +82,7 @@ not additional scripts.
 
 | File | Purpose |
 | --- | --- |
-| `dns-upstream-check.service` and `.timer` | Run and schedule the local DNS monitor. |
+| `dns-upstream-check.service` and `.timer` | Run and schedule the local DNS monitor. The service runs as root in a systemd sandbox and can write only to `/run/dns-upstream`. |
 | `stubby-fallback.service` | Runs the independent backup Stubby process. |
 | `stubby-fallback.yml` | Cloudflare Families DNS-over-TLS backup, listening on loopback port 5454. |
 | `stubby-primary.yml.example` | Primary Stubby template on port 5453; replace the ControlD profile placeholder locally. |
@@ -90,7 +90,7 @@ not additional scripts.
 | `dnsmasq-wait-online.conf` | Optional dnsmasq service drop-in for systems where LAN addresses appear late during boot. Assumes NetworkManager. |
 | `dnsmasq.conf.example` | Settings to merge into a site's existing dnsmasq configuration. Contains no DHCP assignments or LAN address. |
 | `dnsmasq-failover-test.conf.example` | Optional local test listener on port 5533, using a separate upstream file. Never installed by either installer. |
-| `tailscale-dns-failover/tailscale-dns-failover.service` and `.timer` | Run and schedule the Tailscale monitor. |
+| `tailscale-dns-failover/tailscale-dns-failover.service` and `.timer` | Run and schedule the Tailscale monitor. The service runs as root in a systemd sandbox and can write only to `/var/lib/tailscale-dns-failover`. |
 | `tailscale-dns-failover/README.md` | Tailscale setup, API behavior, recovery rules, and operations. |
 | `.gitignore` | Excludes common credential, local configuration, state, backup, and Python cache files. |
 
@@ -236,6 +236,7 @@ trust anchor from the original test; keep trust anchors current for future use.
 | Both upstreams fail | Check internet connectivity and the Stubby journals. The monitor keeps its previous selection when neither path works. |
 | Direct LAN DNS works but a Tailscale client fails | Compare a query to the LAN server with one to `100.100.100.100` on that client. Run the Tailscale monitor's `--dry-run` on the server. |
 | A monitoring service shows inactive | This is normal between runs. Check that its timer is active and inspect the last service result and journal. |
+| A monitoring service fails with `226/NAMESPACE`, `Read-only file system`, `Permission denied` or `Operation not permitted` | The systemd sandbox in its `.service` file may be blocking it. Install the previous version of that file in `/etc/systemd/system/`, run `sudo systemctl daemon-reload`, and report the journal lines. |
 | Tailscale API returns 401 or 403 | Check the OAuth credential and its DNS permission. Stop the timer before replacing credentials or changing DNS manually. |
 | Override does not come back on | Check `auto_restore`, the five-minute health period, and whether this monitor originally disabled override. Other DNS edits can cancel restoration. |
 | DNS fails after reboot | Check service logs and listener addresses. The optional network startup drop-in is for a server that starts dnsmasq before its LAN address is ready. |
