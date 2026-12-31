@@ -4,7 +4,7 @@
 // running the script against Stryker JSON reports in a throwaway directory
 // (--report) and against a throwaway git repository (--dry-run and the paths
 // that stop before Stryker), so no Stryker install is needed.
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -1078,10 +1078,23 @@ function splitRepo() {
     return dir;
 }
 
-const budgetRun = (dir, mode, minutes) =>
-    run(['--root', dir, '--base', 'main', '--stryker', 'fake-stryker.mjs', '--budget-minutes', minutes], tmpdir(), {
-        FAKE_STRYKER: mode,
-    });
+// Like run(), but without blocking, so the tests that wait for a budget to run
+// out can wait at the same time.
+async function budgetRun(dir, mode, minutes) {
+    const env = { ...process.env, FAKE_STRYKER: mode };
+    delete env.GITHUB_STEP_SUMMARY;
+    const child = spawn(
+        process.execPath,
+        [SCRIPT, '--root', dir, '--base', 'main', '--stryker', 'fake-stryker.mjs', '--budget-minutes', minutes],
+        { cwd: tmpdir(), env, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const out = { stdout: '', stderr: '' };
+    for (const name of ['stdout', 'stderr']) {
+        child[name].setEncoding('utf8').on('data', (text) => (out[name] += text));
+    }
+    const status = await new Promise((done, failed) => child.once('error', failed).once('close', done));
+    return { status, ...out };
+}
 
 async function gone(pid) {
     // A killed process can stay a zombie for a moment until it is reaped.
@@ -1097,63 +1110,69 @@ async function gone(pid) {
     return false;
 }
 
-test('when the budget runs out it stops the whole run, removes the sandbox and lists the lines not checked', async () => {
-    const dir = splitRepo();
-    try {
-        const r = budgetRun(dir, 'hang', '0.1');
-        assert.equal(r.status, 1, r.stdout + r.stderr);
-        assert.match(r.stdout, /== scripts-tool-1: stopped, the time budget ran out/);
-        assert.match(
-            r.stdout,
-            /The 0\.1-minute time budget ran out before these changed lines were checked; .*\n\n- scripts\/tool\.mjs:1-1\n- scripts\/tool\.mjs:3-25\n/,
-        );
-        // The second run never started: the budget was gone.
-        assert.equal(readFileSync(join(dir, 'stryker-calls.log'), 'utf8'), 'reports/mutation/scripts-tool-1.json\n');
-        assert.doesNotMatch(r.stdout, /scripts-tool-2/);
-        assert.equal(existsSync(join(dir, STRYKER_TMP)), false);
-        assert.ok(await gone(Number(readFileSync(join(dir, 'test-pid'), 'utf8'))), 'the test Stryker started still runs');
-    } finally {
-        rmSync(dir, { recursive: true, force: true });
-    }
+// Each of these waits out a 6-second budget, so they run at the same time.
+describe('when the time budget runs out', { concurrency: true }, () => {
+    test('when the budget runs out it stops the whole run, removes the sandbox and lists the lines not checked', async () => {
+        const dir = splitRepo();
+        try {
+            const started = Date.now();
+            const r = await budgetRun(dir, 'hang', '0.1');
+            // The fake Stryker gives up by itself after 60 s: ending well before that means it was stopped.
+            assert.ok(Date.now() - started < 30_000, 'the run went on after the budget ran out');
+            assert.equal(r.status, 1, r.stdout + r.stderr);
+            assert.match(r.stdout, /== scripts-tool-1: stopped, the time budget ran out/);
+            assert.match(
+                r.stdout,
+                /The 0\.1-minute time budget ran out before these changed lines were checked; .*\n\n- scripts\/tool\.mjs:1-1\n- scripts\/tool\.mjs:3-25\n/,
+            );
+            // The second run never started: the budget was gone.
+            assert.equal(readFileSync(join(dir, 'stryker-calls.log'), 'utf8'), 'reports/mutation/scripts-tool-1.json\n');
+            assert.doesNotMatch(r.stdout, /scripts-tool-2/);
+            assert.equal(existsSync(join(dir, STRYKER_TMP)), false);
+            assert.ok(await gone(Number(readFileSync(join(dir, 'test-pid'), 'utf8'))), 'the test Stryker started still runs');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('a run stopped before Stryker made its sandbox is reported the same way', async () => {
+        const dir = splitRepo();
+        try {
+            const r = await budgetRun(dir, 'hang-before-sandbox', '0.1');
+            assert.equal(r.status, 1, r.stdout + r.stderr);
+            assert.match(r.stdout, /== scripts-tool-1: stopped, the time budget ran out/);
+            assert.match(r.stdout, /\n- scripts\/tool\.mjs:1-1\n- scripts\/tool\.mjs:3-25\n/);
+            assert.ok(await gone(Number(readFileSync(join(dir, 'test-pid'), 'utf8'))));
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    test('runs finished before the budget ran out are still reported', async () => {
+        const dir = splitRepo();
+        try {
+            const r = await budgetRun(dir, 'survivor-then-hang', '0.1');
+            assert.equal(r.status, 1, r.stdout + r.stderr);
+            assert.equal(
+                readFileSync(join(dir, 'stryker-calls.log'), 'utf8'),
+                'reports/mutation/scripts-tool-1.json\nreports/mutation/scripts-tool-2.json\n',
+            );
+            assert.match(r.stdout, /== scripts-tool-2: stopped, the time budget ran out/);
+            assert.match(r.stdout, /\n- scripts\/tool\.mjs:3-25\n/);
+            assert.doesNotMatch(r.stdout, /\n- scripts\/tool\.mjs:1-1\n/);
+            assert.match(r.stdout, /1 mutant\(s\) on changed lines survived/);
+            assert.match(r.stdout, /scripts\/tool\.mjs:2:12 EqualityOperator \(Survived\)/);
+            assert.ok(await gone(Number(readFileSync(join(dir, 'test-pid'), 'utf8'))));
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
 });
 
-test('a run stopped before Stryker made its sandbox is reported the same way', async () => {
+test('with --budget-minutes 0 there is no budget, and each run of a split group gets its own report', async () => {
     const dir = splitRepo();
     try {
-        const r = budgetRun(dir, 'hang-before-sandbox', '0.1');
-        assert.equal(r.status, 1, r.stdout + r.stderr);
-        assert.match(r.stdout, /== scripts-tool-1: stopped, the time budget ran out/);
-        assert.match(r.stdout, /\n- scripts\/tool\.mjs:1-1\n- scripts\/tool\.mjs:3-25\n/);
-        assert.ok(await gone(Number(readFileSync(join(dir, 'test-pid'), 'utf8'))));
-    } finally {
-        rmSync(dir, { recursive: true, force: true });
-    }
-});
-
-test('runs finished before the budget ran out are still reported', async () => {
-    const dir = splitRepo();
-    try {
-        const r = budgetRun(dir, 'survivor-then-hang', '0.1');
-        assert.equal(r.status, 1, r.stdout + r.stderr);
-        assert.equal(
-            readFileSync(join(dir, 'stryker-calls.log'), 'utf8'),
-            'reports/mutation/scripts-tool-1.json\nreports/mutation/scripts-tool-2.json\n',
-        );
-        assert.match(r.stdout, /== scripts-tool-2: stopped, the time budget ran out/);
-        assert.match(r.stdout, /\n- scripts\/tool\.mjs:3-25\n/);
-        assert.doesNotMatch(r.stdout, /\n- scripts\/tool\.mjs:1-1\n/);
-        assert.match(r.stdout, /1 mutant\(s\) on changed lines survived/);
-        assert.match(r.stdout, /scripts\/tool\.mjs:2:12 EqualityOperator \(Survived\)/);
-        assert.ok(await gone(Number(readFileSync(join(dir, 'test-pid'), 'utf8'))));
-    } finally {
-        rmSync(dir, { recursive: true, force: true });
-    }
-});
-
-test('with --budget-minutes 0 there is no budget, and each run of a split group gets its own report', () => {
-    const dir = splitRepo();
-    try {
-        const r = budgetRun(dir, 'none', '0');
+        const r = await budgetRun(dir, 'none', '0');
         assert.equal(r.status, 0, r.stdout + r.stderr);
         assert.equal(
             readFileSync(join(dir, 'stryker-calls.log'), 'utf8'),
@@ -1165,7 +1184,7 @@ test('with --budget-minutes 0 there is no budget, and each run of a split group 
     }
 });
 
-test('many runs in a row leave no signal handler behind', () => {
+test('many runs in a row leave no signal handler behind', async () => {
     const dir = repo();
     try {
         // Twelve 20-line ranges, each its own run: a block added above each
@@ -1177,7 +1196,7 @@ test('many runs in a row leave no signal handler behind', () => {
         git(dir, 'merge', '-q', 'main');
         commit(dir, { 'scripts/tool.mjs': keep.map((k) => 'x();\n'.repeat(20) + k).join('') });
         writeFileSync(join(dir, 'fake-stryker.mjs'), FAKE_STRYKER);
-        const r = budgetRun(dir, 'none', '5');
+        const r = await budgetRun(dir, 'none', '5');
         assert.equal(r.status, 0, r.stdout + r.stderr);
         assert.equal(readFileSync(join(dir, 'stryker-calls.log'), 'utf8').trim().split('\n').length, 12);
         assert.doesNotMatch(r.stderr, /MaxListenersExceeded/);
