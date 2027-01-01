@@ -27,6 +27,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUDGET_MS, checkCommand } from '../guard-bash.mjs';
+import { startBudget } from '../shell-reader.mjs';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const CORPUS_PATH = `${ROOT}tests/fixtures/gate-refusal-corpus.json`;
@@ -101,12 +103,29 @@ function hookCommand() {
 // The one value a row's optional `cwd` takes.
 const OUTSIDE = 'outside';
 
+// Most rows ask checkCommand(), the whole decision, in this process: starting
+// bash and node once per row took most of this file's time, and the mutation
+// check runs the file once per mutant. An error fails the row; the program
+// would turn it into a refusal. The hook reads both of these, and Claude Code
+// starts it in the checkout root.
+process.env.CLAUDE_PROJECT_DIR = ROOT.replace(/\/$/, '');
+process.chdir(ROOT);
+
+function decide(command) {
+    startBudget(BUDGET_MS);
+    try {
+        return checkCommand(command) ? 'refuse' : 'allow';
+    } finally {
+        startBudget(Infinity);
+    }
+}
+
 // Run the hook the way Claude Code does: the registered command, the tool
 // call and the session's directory as JSON on stdin. Exit 2, or a "deny"
 // decision on stdout, refuses. With `cwd` set to "outside", the payload's
 // cwd, and the directory the hook runs in, is a fresh directory outside the
 // checkout; otherwise both are the checkout root.
-function decide(command, cwd) {
+function decideAsProgram(command, cwd) {
     const outside = cwd === OUTSIDE ? mkdtempSync(join(tmpdir(), 'gate-corpus-outside-')) : null;
     try {
         const where = outside ?? ROOT.replace(/\/$/, '');
@@ -168,9 +187,19 @@ test('every known gap names a reachable refuse row', () => {
     }
 });
 
+test('the registered hook command decides as checkCommand() does', () => {
+    for (const verdict of ['allow', 'refuse']) {
+        const row = corpus.rows.find((r) => r.verdict === verdict && !('cwd' in r) && applies(r)
+            && !OVER_REFUSED.has(r.id) && !KNOWN_GAPS.has(r.id));
+        assert.equal(decideAsProgram(row.command), verdict, row.id);
+        assert.equal(decide(row.command), verdict, row.id);
+    }
+});
+
 for (const row of corpus.rows.filter(applies)) {
     test(`${row.verdict} ${row.id}: ${row.command}`, () => {
-        const got = decide(row.command, row.cwd);
+        // Only the program reads the session's directory from the payload.
+        const got = 'cwd' in row ? decideAsProgram(row.command, row.cwd) : decide(row.command);
         if (OVER_REFUSED.has(row.id)) {
             assert.equal(got, 'refuse',
                 `the gate now allows ${row.id}; remove it from OVER_REFUSED`);
