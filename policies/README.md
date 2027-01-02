@@ -56,9 +56,11 @@ For every `.github/workflows/*.yml`:
 - a command-local `GH_REPO=<value>` before a `gh` write command (including
   `env GH_REPO=<value> gh ...`) must itself be an allowed value;
 - `run:` scripts contain no attacker-controlled expression such as
-  `${{ github.event.issue.title }}`, `github.head_ref` or `inputs.*`; pass it
-  through `env:` and read `"$VAR"` (see `forbiddenRunExpressions`). Numbers,
-  SHAs and `github.event.repository.name` are allowed.
+  `${{ github.event.issue.title }}`, `github.head_ref`, `github.ref`,
+  `toJSON(github.event)` or `inputs.*`, also inside a function such as
+  `format()` or over several lines; pass it through `env:` and read `"$VAR"`
+  (see `forbiddenRunExpressions`). Numbers, SHAs and
+  `github.event.repository.name` are allowed.
 
 ## check-policies-corpus.json
 

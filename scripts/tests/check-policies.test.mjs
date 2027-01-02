@@ -1287,7 +1287,10 @@ test('corpus: every row is well formed and has a unique id', () => {
         assert.ok(row.workflow.every((l) => typeof l === 'string'), `${row.id}: workflow`);
         for (const v of row.violations) {
             assert.ok(Number.isInteger(v.line) && v.line >= 1 && v.line <= row.workflow.length, `${row.id}: line`);
-            assert.ok(row.workflow[v.line - 1].includes(v.expression), `${row.id}: line ${v.line} names ${v.expression}`);
+            // from its line on, since an expression may end on a later one
+            const from = row.workflow.slice(v.line - 1);
+            assert.ok(from[0].includes('${{'), `${row.id}: line ${v.line} starts an expression`);
+            assert.ok(from.join(' ').replace(/\s+/g, ' ').includes(v.expression), `${row.id}: line ${v.line} names ${v.expression}`);
         }
     }
 });
